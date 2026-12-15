@@ -1,0 +1,61 @@
+name: Compiler Worker Container Build & Verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      install_esp32_classic:
+        description: 'Provision targeted classic ESP32 (esp32:esp32@3.1.1, Xtensa LX6 only)'
+        required: false
+        default: 'true'
+  push:
+    paths:
+      - 'workers/compile-worker/**'
+      - 'scripts/provision-esp32-classic.sh'
+      - '.github/workflows/compiler-worker-build.yml'
+
+jobs:
+  build-compiler-worker:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build hardened compiler worker image (AVR + Targeted Classic ESP32)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: workers/compile-worker/Dockerfile
+          load: true
+          tags: oriv-compile-worker:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          build-args: |
+            ARDUINO_CLI_VERSION=1.6.0
+            ARDUINO_AVR_VERSION=1.8.8
+            ARDUINO_ESP32_VERSION=3.1.1
+            INSTALL_ESP32_CLASSIC=${{ github.event.inputs.install_esp32_classic || 'true' }}
+
+      - name: Smoke-test AVR compilation inside isolated container (--network=none --read-only --cap-drop=ALL)
+        run: |
+          mkdir -p /tmp/ci-avr-out
+          printf '%s' '{"buildId":"ci_avr_uno_smoke","fqbn":"arduino:avr:uno","files":[{"path":"sketch.ino","content":"void setup(){pinMode(13,OUTPUT);} void loop(){digitalWrite(13,HIGH);}"}],"optimization":"Os","verbose":false,"timeoutMs":30000,"outputDir":"/work-out"}' \
+            | docker run --rm -i --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --memory=768m --pids-limit=64 --tmpfs /tmp:rw,noexec,nosuid,size=128m -v /tmp/ci-avr-out:/work-out:rw oriv-compile-worker:ci
+          test -s /tmp/ci-avr-out/sketch.ino.hex || test -s /tmp/ci-avr-out/firmware.hex
+
+      - name: Smoke-test Arduino Mega 2560 compilation inside isolated container
+        run: |
+          mkdir -p /tmp/ci-mega-out
+          printf '%s' '{"buildId":"ci_avr_mega_smoke","fqbn":"arduino:avr:mega","files":[{"path":"sketch.ino","content":"void setup(){Serial.begin(115200);} void loop(){}"}],"optimization":"Os","verbose":false,"timeoutMs":30000,"outputDir":"/work-out"}' \
+            | docker run --rm -i --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --memory=768m --pids-limit=64 --tmpfs /tmp:rw,noexec,nosuid,size=128m -v /tmp/ci-mega-out:/work-out:rw oriv-compile-worker:ci
+          ls -la /tmp/ci-mega-out
+
+      - name: Smoke-test Classic ESP32 compilation inside isolated container
+        if: ${{ (github.event.inputs.install_esp32_classic || 'true') == 'true' }}
+        run: |
+          mkdir -p /tmp/ci-esp32-out
+          printf '%s' '{"buildId":"ci_esp32_smoke","fqbn":"esp32:esp32:esp32doit-devkit-v1","files":[{"path":"sketch.ino","content":"void setup(){Serial.begin(115200);} void loop(){}"}],"optimization":"Os","verbose":false,"timeoutMs":55000,"outputDir":"/work-out"}' \
+            | docker run --rm -i --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --memory=1024m --pids-limit=96 --tmpfs /tmp:rw,noexec,nosuid,size=192m -v /tmp/ci-esp32-out:/work-out:rw oriv-compile-worker:ci
+          ls -la /tmp/ci-esp32-out

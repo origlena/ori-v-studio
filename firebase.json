@@ -1,0 +1,13 @@
+{
+  "firestore": {
+    "database": "ai-studio-orivstudio-4de9cc89-43f0-4cf7-a2d3-61629be980bf",
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "storage": [
+    {
+      "bucket": "analytical-portfolio-xqmt3.firebasestorage.app",
+      "rules": "storage.rules"
+    }
+  ]
+}

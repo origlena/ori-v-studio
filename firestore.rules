@@ -1,0 +1,629 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (ORI V STUDIO — 31 Collections + Server-Only authRateLimits)
+// ===============================================================
+//  1. /users/{userId}                  : uid, displayName, name, email, photoURL?, avatarUrl?, role, accountRole, systemRole, accountStatus, organization, bio, preferences?, profileVersion, plan, emailVerified, createdAt, updatedAt
+//  2. /projects/{projectId}            : Server-only writes via Phase 04 API; owner/public/unlisted/admin reads
+//  3. /projectVersions/{versionId}     : versionId, projectId, ownerId, label, notes?, createdAt
+//  4. /classrooms/{classroomId}        : classroomId, name, courseCode, instructorId, instructorName, term, board, studentCount, activeLab?, nextDeadline?, createdAt
+//  5. /classroomMembers/{memId}        : classroomId, userId, role ('student'|'ta'|'teacher'), joinedAt  (ID format: {classroomId}_{userId})
+//  6. /assignments/{assignmentId}      : assignmentId, classroomId, teacherId, title, instructions?, templateId?, dueAt?, createdAt
+//  7. /submissions/{submissionId}      : submissionId, classroomId, assignmentId, studentId, projectId, status, grade?, feedback?, submittedAt, reviewedAt?
+//  8. /communityProjects/{projId}      : projectId, ownerId, title, author, organization?, board, category, description, visibility ('public'), forks, thumbnailUrl?, publishedAt
+//  9. /comments/{commentId}            : commentId, projectId, authorId, authorName, body, createdAt (scoped to public community projects or project owner/admin)
+// 10. /notifications/{notifId}         : notificationId, userId, title, body?, read, createdAt
+// 11. /usageRecords/{userId}           : userId, projectCount, storageBytes, updatedAt
+// 12. /builds/{buildId}                : Owner-scoped immutable build history metadata
+// 13. /roleAssignments/{userId}        : Server-only RBAC authority (SUPER_ADMIN, ADMIN, USER)
+// 14. /userActivity/{activityId}       : Immutable server-written user security audit log
+// 15. /userDeletionJobs/{jobId}        : Server-orchestrated account deletion state machine
+// 16. /workspaces/{workspaceId}        : Server-only writes via Phase 03 API; owner/admin reads
+// 17. /workspaceDeletionJobs/{jobId}   : Server-orchestrated workspace deletion jobs
+// 18. /projectRevisions/{revisionId}   : Immutable server-written project metadata snapshots
+// 19. /projectActivity/{activityId}    : Immutable server-written project audit trail
+// 20. /projectDeletionJobs/{jobId}     : Server-orchestrated project deletion jobs
+// 21. /projectDirectories/{dirId}      : Server-only VFS directory hierarchy metadata
+// 22. /projectFiles/{fileId}           : Server-only VFS file metadata & checksums
+// 23. /filesystemOperations/{opId}     : Server-checkpointed VFS copy/move operations
+// 24. /filesystemDeletionJobs/{jobId}  : Server-orchestrated VFS deletion jobs
+// 25. /projectSnapshots/{snapshotId}   : Immutable server-written point-in-time project snapshots
+// 26. /projectPersistenceJobs/{jobId}  : Server-leased durable persistence jobs & checkpoints
+// 27. /projectSyncStates/{projectId}   : Authoritative per-project autosave & sync state
+// 28. /projectConflicts/{conflictId}   : Server-tracked persistence conflicts & resolution audits
+// 29. /snapshotSchedules/{projectId}   : Durable external-scheduler backup snapshot schedules
+// 30. /snapshotRetentionPolicies/{pid} : Per-project snapshot retention & backup policies
+// 31. /editorSessions/{sessionId}      : Owner-scoped durable editor session state (server-written only)
+// --  /authRateLimits/{bucketId}       : Server-only distributed rate limits (blocked by default-deny catch-all)
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // -------------------------------------------------------------
+    // Helper Functions
+    // -------------------------------------------------------------
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Ensures suspended, pending-deletion, or deleted users cannot retain privileged access.
+    function isActiveAccount() {
+      return isAuthenticated() && (
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        !('accountStatus' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountStatus == 'ACTIVE'
+      );
+    }
+
+    // Server-authoritative RBAC check only — no hardcoded email bypass.
+    function isAdmin() {
+      return isActiveAccount() && (
+        (exists(/databases/$(database)/documents/roleAssignments/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/roleAssignments/$(request.auth.uid)).data.role in ['ADMIN', 'SUPER_ADMIN']) ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          (
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountRole == 'admin' ||
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.systemRole in ['ADMIN', 'SUPER_ADMIN']
+          ))
+      );
+    }
+
+    function isTeacherAccount() {
+      return isActiveAccount() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountRole in ['teacher', 'admin'];
+    }
+
+    function isClassroomMember(classroomId) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/classroomMembers/$(classroomId + '_' + request.auth.uid));
+    }
+
+    function isClassroomTeacher(classroomId) {
+      return isAuthenticated() && (
+        (exists(/databases/$(database)/documents/classrooms/$(classroomId)) &&
+          get(/databases/$(database)/documents/classrooms/$(classroomId)).data.instructorId == request.auth.uid) ||
+        (exists(/databases/$(database)/documents/classroomMembers/$(classroomId + '_' + request.auth.uid)) &&
+          get(/databases/$(database)/documents/classroomMembers/$(classroomId + '_' + request.auth.uid)).data.role == 'teacher')
+      );
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$") &&
+        email.size() <= 254;
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        url.matches("^https://.*") &&
+        url.size() <= 512;
+    }
+
+    function isValidBoard(board) {
+      return board in ['arduino-uno', 'arduino-nano', 'esp32-devkit', 'rp2040-pico', 'stm32-nucleo', 'custom-generic'];
+    }
+
+    function isValidProjectId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidWorkspaceId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isPublicCommunityProject(projectId) {
+      return isValidProjectId(projectId) &&
+        exists(/databases/$(database)/documents/communityProjects/$(projectId)) &&
+        get(/databases/$(database)/documents/communityProjects/$(projectId)).data.visibility == 'public';
+    }
+
+    function isProjectOwnerDoc(projectId) {
+      return isAuthenticated() &&
+        isValidProjectId(projectId) &&
+        exists(/databases/$(database)/documents/projects/$(projectId)) &&
+        get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+    }
+
+    function validCommentFields(commentId) {
+      let data = request.resource.data;
+      return data.keys().hasAll(['commentId', 'projectId', 'authorId', 'authorName', 'body', 'createdAt']) &&
+        data.keys().hasOnly(['commentId', 'projectId', 'authorId', 'authorName', 'body', 'createdAt']) &&
+        data.commentId == commentId &&
+        isValidProjectId(data.projectId) &&
+        data.authorId is string && data.authorId.size() >= 3 && data.authorId.size() <= 128 &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 1000 &&
+        data.createdAt is timestamp;
+    }
+
+    function validUserCreate(userId) {
+      let data = request.resource.data;
+      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'accountRole', 'organization', 'bio', 'plan', 'emailVerified', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'name', 'email', 'photoURL', 'avatarUrl', 'role',
+          'accountRole', 'systemRole', 'accountStatus', 'organization', 'bio',
+          'preferences', 'profileVersion', 'plan', 'emailVerified', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80)) &&
+        isValidEmail(data.email) &&
+        data.role is string && data.role.size() <= 80 &&
+        data.accountRole in ['student', 'engineer'] &&
+        (!('systemRole' in data) || data.systemRole == 'USER') &&
+        (!('accountStatus' in data) || data.accountStatus == 'ACTIVE') &&
+        (!('profileVersion' in data) || data.profileVersion == 1) &&
+        data.organization is string && data.organization.size() <= 100 &&
+        data.bio is string && data.bio.size() <= 240 &&
+        (!('avatarUrl' in data) || isValidUrl(data.avatarUrl)) &&
+        (!('photoURL' in data) || data.photoURL == null || isValidUrl(data.photoURL)) &&
+        (!('preferences' in data) || data.preferences is map) &&
+        data.plan == 'Student Free' &&
+        data.emailVerified is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function validUserSelfUpdate(userId) {
+      let data = request.resource.data;
+      let existing = resource.data;
+      let affected = data.diff(existing).affectedKeys();
+      return affected.hasOnly(['name', 'displayName', 'role', 'organization', 'bio', 'avatarUrl', 'photoURL', 'preferences', 'updatedAt']) &&
+        data.uid == existing.uid &&
+        data.uid == userId &&
+        data.email == existing.email &&
+        data.accountRole == existing.accountRole &&
+        (!('systemRole' in existing) || data.systemRole == existing.systemRole) &&
+        (!('accountStatus' in existing) || existing.accountStatus == 'ACTIVE') &&
+        data.plan == existing.plan &&
+        data.createdAt == existing.createdAt &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80)) &&
+        data.role is string && data.role.size() <= 80 &&
+        data.organization is string && data.organization.size() <= 100 &&
+        data.bio is string && data.bio.size() <= 240 &&
+        (!('avatarUrl' in data) || isValidUrl(data.avatarUrl)) &&
+        (!('photoURL' in data) || data.photoURL == null || isValidUrl(data.photoURL)) &&
+        (!('preferences' in data) || data.preferences is map) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBuild(buildId) {
+      let data = request.resource.data;
+      return buildId.size() >= 4 && buildId.size() <= 64 &&
+        buildId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.keys().hasAll(['buildId', 'projectId', 'userId', 'boardId', 'toolchainVersion', 'status', 'duration', 'diagnostics', 'artifacts', 'createdAt']) &&
+        data.keys().hasOnly(['buildId', 'projectId', 'userId', 'boardId', 'fqbn', 'processorId', 'architecture', 'toolchainVersion', 'status', 'duration', 'errorCount', 'warningCount', 'diagnostics', 'artifacts', 'memoryUsage', 'libraries', 'failureReason', 'createdAt']) &&
+        data.buildId == buildId &&
+        data.projectId is string && data.projectId.size() >= 2 && data.projectId.size() <= 128 &&
+        data.userId is string && data.userId == request.auth.uid &&
+        isValidBoard(data.boardId) &&
+        (!('fqbn' in data) || (data.fqbn is string && data.fqbn.size() <= 120)) &&
+        (!('processorId' in data) || (data.processorId is string && data.processorId.size() <= 64)) &&
+        (!('architecture' in data) || data.architecture in ['avr', 'esp32', 'unsupported']) &&
+        data.toolchainVersion is string && data.toolchainVersion.size() <= 160 &&
+        data.status in ['queued', 'preparing', 'compiling', 'succeeded', 'failed', 'timed_out', 'cancelled'] &&
+        data.duration is number && data.duration >= 0 && data.duration <= 600000 &&
+        (!('errorCount' in data) || (data.errorCount is number && data.errorCount >= 0)) &&
+        (!('warningCount' in data) || (data.warningCount is number && data.warningCount >= 0)) &&
+        data.diagnostics is list && data.diagnostics.size() <= 50 &&
+        data.artifacts is list && data.artifacts.size() <= 6 &&
+        (!('libraries' in data) || (data.libraries is list && data.libraries.size() <= 20)) &&
+        (!('failureReason' in data) || (data.failureReason is string && data.failureReason.size() <= 400)) &&
+        data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------
+    // 1. Users (Private PII — strictly owner or admin; deletion server-only)
+    // -------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if (isOwner(userId) && validUserCreate(userId)) || isAdmin();
+      allow update: if (isOwner(userId) && validUserSelfUpdate(userId)) || isAdmin();
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 2. Projects
+    // - Public projects readable by anyone
+    // - Unlisted projects readable via direct get() only (never listed publicly)
+    // - Private projects readable only by owner (or admin)
+    // - ALL creates, updates, lifecycle transitions, and deletions are strictly
+    //   server-authoritative via /api/projects/* so clients can never bypass
+    //   revisioning, workspace ownership checks, optimistic locking, or VFS cleanup.
+    // -------------------------------------------------------------
+    match /projects/{projectId} {
+      allow get: if isValidProjectId(projectId) && (
+        resource.data.visibility in ['public', 'unlisted'] ||
+        isOwner(resource.data.ownerId) ||
+        isAdmin()
+      );
+      allow list: if resource.data.visibility == 'public' ||
+        isOwner(resource.data.ownerId) ||
+        isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 3. Project Versions (Immutable snapshots owned by project owner)
+    // -------------------------------------------------------------
+    match /projectVersions/{versionId} {
+      allow read: if isOwner(resource.data.ownerId) || isAdmin();
+      allow create: if isAuthenticated() &&
+        request.resource.data.keys().hasAll(['versionId', 'projectId', 'ownerId', 'label', 'createdAt']) &&
+        request.resource.data.keys().hasOnly(['versionId', 'projectId', 'ownerId', 'label', 'notes', 'createdAt']) &&
+        request.resource.data.versionId == versionId &&
+        request.resource.data.ownerId == request.auth.uid &&
+        request.resource.data.label is string && request.resource.data.label.size() >= 1 && request.resource.data.label.size() <= 80 &&
+        request.resource.data.createdAt is timestamp;
+      allow update: if false;
+      allow delete: if isOwner(resource.data.ownerId) || isAdmin();
+    }
+
+    // -------------------------------------------------------------
+    // 4. Classrooms (Restricted to authorized members & instructors)
+    // -------------------------------------------------------------
+    match /classrooms/{classroomId} {
+      allow read: if isClassroomMember(classroomId) ||
+        isOwner(resource.data.instructorId) ||
+        isAdmin();
+      allow create: if (isTeacherAccount() || isAdmin()) &&
+        request.resource.data.keys().hasAll(['classroomId', 'name', 'courseCode', 'instructorId', 'instructorName', 'term', 'board', 'createdAt']) &&
+        request.resource.data.keys().hasOnly(['classroomId', 'name', 'courseCode', 'instructorId', 'instructorName', 'term', 'board', 'studentCount', 'activeLab', 'nextDeadline', 'createdAt']) &&
+        request.resource.data.classroomId == classroomId &&
+        request.resource.data.instructorId == request.auth.uid &&
+        request.resource.data.name is string && request.resource.data.name.size() >= 3 && request.resource.data.name.size() <= 100 &&
+        request.resource.data.courseCode is string && request.resource.data.courseCode.size() >= 2 && request.resource.data.courseCode.size() <= 24 &&
+        isValidBoard(request.resource.data.board) &&
+        request.resource.data.createdAt is timestamp;
+      allow update: if (isClassroomTeacher(classroomId) || isAdmin()) &&
+        request.resource.data.classroomId == resource.data.classroomId &&
+        request.resource.data.instructorId == resource.data.instructorId &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isOwner(resource.data.instructorId) || isAdmin();
+    }
+
+    // -------------------------------------------------------------
+    // 5. Classroom Members (Deterministic ID: {classroomId}_{userId})
+    // -------------------------------------------------------------
+    match /classroomMembers/{membershipId} {
+      allow read: if isOwner(resource.data.userId) ||
+        isClassroomTeacher(resource.data.classroomId) ||
+        isAdmin();
+      allow create: if isAuthenticated() &&
+        request.resource.data.keys().hasAll(['classroomId', 'userId', 'role', 'joinedAt']) &&
+        request.resource.data.keys().hasOnly(['classroomId', 'userId', 'role', 'joinedAt']) &&
+        membershipId == (request.resource.data.classroomId + '_' + request.resource.data.userId) &&
+        request.resource.data.joinedAt is timestamp &&
+        (
+          (request.resource.data.userId == request.auth.uid && request.resource.data.role == 'student') ||
+          (isClassroomTeacher(request.resource.data.classroomId) && request.resource.data.role in ['student', 'ta', 'teacher']) ||
+          isAdmin()
+        );
+      allow update: if (isClassroomTeacher(resource.data.classroomId) || isAdmin()) &&
+        request.resource.data.classroomId == resource.data.classroomId &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.role in ['student', 'ta', 'teacher'];
+      allow delete: if isOwner(resource.data.userId) ||
+        isClassroomTeacher(resource.data.classroomId) ||
+        isAdmin();
+    }
+
+    // -------------------------------------------------------------
+    // 6. Assignments (Readable by classroom members; writable by classroom teachers)
+    // -------------------------------------------------------------
+    match /assignments/{assignmentId} {
+      allow read: if isClassroomMember(resource.data.classroomId) ||
+        isClassroomTeacher(resource.data.classroomId) ||
+        isAdmin();
+      allow create: if isAuthenticated() &&
+        isClassroomTeacher(request.resource.data.classroomId) &&
+        request.resource.data.keys().hasAll(['assignmentId', 'classroomId', 'teacherId', 'title', 'createdAt']) &&
+        request.resource.data.keys().hasOnly(['assignmentId', 'classroomId', 'teacherId', 'title', 'instructions', 'templateId', 'dueAt', 'createdAt']) &&
+        request.resource.data.assignmentId == assignmentId &&
+        request.resource.data.teacherId == request.auth.uid &&
+        request.resource.data.title is string && request.resource.data.title.size() >= 2 && request.resource.data.title.size() <= 120 &&
+        request.resource.data.createdAt is timestamp;
+      allow update: if (isClassroomTeacher(resource.data.classroomId) || isAdmin()) &&
+        request.resource.data.classroomId == resource.data.classroomId &&
+        request.resource.data.assignmentId == resource.data.assignmentId;
+      allow delete: if isClassroomTeacher(resource.data.classroomId) || isAdmin();
+    }
+
+    // -------------------------------------------------------------
+    // 7. Submissions (Students submit own work; ONLY authorized teachers review/grade)
+    // -------------------------------------------------------------
+    match /submissions/{submissionId} {
+      allow read: if isOwner(resource.data.studentId) ||
+        isClassroomTeacher(resource.data.classroomId) ||
+        isAdmin();
+      allow create: if isAuthenticated() &&
+        isClassroomMember(request.resource.data.classroomId) &&
+        request.resource.data.keys().hasAll(['submissionId', 'classroomId', 'assignmentId', 'studentId', 'projectId', 'status', 'submittedAt']) &&
+        request.resource.data.keys().hasOnly(['submissionId', 'classroomId', 'assignmentId', 'studentId', 'projectId', 'status', 'submittedAt']) &&
+        request.resource.data.submissionId == submissionId &&
+        request.resource.data.studentId == request.auth.uid &&
+        request.resource.data.status == 'submitted' &&
+        request.resource.data.submittedAt is timestamp;
+      allow update: if (isClassroomTeacher(resource.data.classroomId) || isAdmin()) &&
+        request.resource.data.submissionId == resource.data.submissionId &&
+        request.resource.data.classroomId == resource.data.classroomId &&
+        request.resource.data.assignmentId == resource.data.assignmentId &&
+        request.resource.data.studentId == resource.data.studentId &&
+        request.resource.data.projectId == resource.data.projectId &&
+        request.resource.data.status in ['submitted', 'reviewed', 'returned'];
+      allow delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------
+    // 8. Community Projects (Strictly visibility == 'public'; unlisted excluded)
+    // -------------------------------------------------------------
+    match /communityProjects/{projectId} {
+      allow read: if resource.data.visibility == 'public';
+      allow create: if isAuthenticated() &&
+        request.resource.data.keys().hasAll(['projectId', 'ownerId', 'title', 'author', 'board', 'category', 'description', 'visibility', 'forks', 'publishedAt']) &&
+        request.resource.data.keys().hasOnly(['projectId', 'ownerId', 'title', 'author', 'organization', 'board', 'category', 'description', 'visibility', 'forks', 'thumbnailUrl', 'publishedAt']) &&
+        request.resource.data.projectId == projectId &&
+        request.resource.data.ownerId == request.auth.uid &&
+        request.resource.data.visibility == 'public' &&
+        isValidBoard(request.resource.data.board) &&
+        request.resource.data.title is string && request.resource.data.title.size() >= 2 && request.resource.data.title.size() <= 100 &&
+        request.resource.data.forks is number && request.resource.data.forks == 0 &&
+        (!('thumbnailUrl' in request.resource.data) || isValidUrl(request.resource.data.thumbnailUrl)) &&
+        request.resource.data.publishedAt is timestamp;
+      allow update: if (isOwner(resource.data.ownerId) || isAdmin()) &&
+        request.resource.data.ownerId == resource.data.ownerId &&
+        request.resource.data.projectId == resource.data.projectId &&
+        request.resource.data.visibility == 'public';
+      allow delete: if isOwner(resource.data.ownerId) || isAdmin();
+    }
+
+    // -------------------------------------------------------------
+    // 9. Comments (Scoped strictly to public community projects or
+    //    project owner/admin; prevents cross-project read/write injection)
+    // -------------------------------------------------------------
+    match /comments/{commentId} {
+      allow get, list: if isPublicCommunityProject(resource.data.projectId) ||
+        isProjectOwnerDoc(resource.data.projectId) ||
+        isOwner(resource.data.authorId) ||
+        isAdmin();
+      allow create: if isActiveAccount() &&
+        validCommentFields(commentId) &&
+        request.resource.data.authorId == request.auth.uid &&
+        (
+          isPublicCommunityProject(request.resource.data.projectId) ||
+          isProjectOwnerDoc(request.resource.data.projectId) ||
+          isAdmin()
+        );
+      allow update: if isActiveAccount() &&
+        isOwner(resource.data.authorId) &&
+        validCommentFields(commentId) &&
+        request.resource.data.commentId == resource.data.commentId &&
+        request.resource.data.authorId == resource.data.authorId &&
+        request.resource.data.authorName == resource.data.authorName &&
+        request.resource.data.projectId == resource.data.projectId &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['body']);
+      allow delete: if isOwner(resource.data.authorId) ||
+        isProjectOwnerDoc(resource.data.projectId) ||
+        isAdmin();
+    }
+
+    // -------------------------------------------------------------
+    // 10. Notifications (Recipient-private)
+    // -------------------------------------------------------------
+    match /notifications/{notificationId} {
+      allow read: if isOwner(resource.data.userId) || isAdmin();
+      allow create: if isAdmin();
+      allow update: if isOwner(resource.data.userId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']) &&
+        request.resource.data.read is bool;
+      allow delete: if isOwner(resource.data.userId) || isAdmin();
+    }
+
+    // -------------------------------------------------------------
+    // 11. Usage Records (Owner-readable; server/admin writable)
+    // -------------------------------------------------------------
+    match /usageRecords/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // -------------------------------------------------------------
+    // 12. Firmware Builds (Owner-scoped immutable build history metadata)
+    // -------------------------------------------------------------
+    match /builds/{buildId} {
+      allow get: if isOwner(resource.data.userId) || isAdmin();
+      allow list: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated() && isValidBuild(buildId);
+      allow update: if false;
+      allow delete: if isOwner(resource.data.userId) || isAdmin();
+    }
+
+    // -------------------------------------------------------------
+    // 13. Role Assignments (Server-only RBAC authority; never client-writable)
+    // -------------------------------------------------------------
+    match /roleAssignments/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 14. User Activity Audit Records (Immutable; server-written only)
+    // -------------------------------------------------------------
+    match /userActivity/{activityId} {
+      allow get: if isOwner(resource.data.targetUid) || isAdmin();
+      allow list: if isAuthenticated() && (resource.data.targetUid == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 15. Account Deletion Jobs (Server-orchestrated only)
+    // -------------------------------------------------------------
+    match /userDeletionJobs/{jobId} {
+      allow get: if isOwner(resource.data.targetUid) || isAdmin();
+      allow list: if isAuthenticated() && (resource.data.targetUid == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 16. Workspaces (Owner-isolated reads; ALL creates, updates,
+    //     lifecycle changes, and deletions strictly server-only via /api/workspaces/*)
+    // -------------------------------------------------------------
+    match /workspaces/{workspaceId} {
+      allow get: if isValidWorkspaceId(workspaceId) && (isOwner(resource.data.ownerUid) || isAdmin());
+      allow list: if isAuthenticated() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 17. Workspace Deletion Jobs (Server-orchestrated only)
+    // -------------------------------------------------------------
+    match /workspaceDeletionJobs/{jobId} {
+      allow get: if isValidWorkspaceId(jobId) && (isOwner(resource.data.ownerUid) || isAdmin());
+      allow list: if isAuthenticated() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 18. Project Revisions (Immutable server-written metadata snapshots)
+    // -------------------------------------------------------------
+    match /projectRevisions/{revisionId} {
+      allow get: if isValidProjectId(revisionId) && (isOwner(resource.data.ownerUid) || isAdmin());
+      allow list: if isAuthenticated() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 19. Project Activity Audit Trail (Immutable server-written only)
+    // -------------------------------------------------------------
+    match /projectActivity/{activityId} {
+      allow get: if isValidProjectId(activityId) && (isOwner(resource.data.ownerUid) || isAdmin());
+      allow list: if isAuthenticated() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 20. Project Deletion Jobs (Server-orchestrated only)
+    // -------------------------------------------------------------
+    match /projectDeletionJobs/{jobId} {
+      allow get: if isValidProjectId(jobId) && (isOwner(resource.data.ownerUid) || isAdmin());
+      allow list: if isAuthenticated() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 21. Project VFS Directories (Server-written only; owner/admin read)
+    // -------------------------------------------------------------
+    match /projectDirectories/{directoryId} {
+      allow get: if isValidProjectId(directoryId) && (isOwner(resource.data.ownerUid) || isAdmin());
+      allow list: if isAuthenticated() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 22. Project VFS Files (Server-written only; owner/admin read)
+    // -------------------------------------------------------------
+    match /projectFiles/{fileId} {
+      allow get: if isValidProjectId(fileId) && (isOwner(resource.data.ownerUid) || isAdmin());
+      allow list: if isAuthenticated() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 23. Filesystem Operations (Server-checkpointed copy/move jobs only)
+    // -------------------------------------------------------------
+    match /filesystemOperations/{operationId} {
+      allow get: if isValidProjectId(operationId) && (isOwner(resource.data.ownerUid) || isAdmin());
+      allow list: if isAuthenticated() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 24. Filesystem Deletion Jobs (Server-orchestrated only)
+    // -------------------------------------------------------------
+    match /filesystemDeletionJobs/{jobId} {
+      allow get: if isValidProjectId(jobId) && (isOwner(resource.data.ownerUid) || isAdmin());
+      allow list: if isAuthenticated() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 25. Project Snapshots (Immutable point-in-time manifests; server-written only)
+    // -------------------------------------------------------------
+    match /projectSnapshots/{snapshotId} {
+      allow get: if isValidProjectId(snapshotId) && (isOwner(resource.data.ownerUid) || isAdmin());
+      allow list: if isAuthenticated() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 26. Project Persistence Jobs (Server-leased durable queue; server-written only)
+    // -------------------------------------------------------------
+    match /projectPersistenceJobs/{jobId} {
+      allow get: if isValidProjectId(jobId) && (isOwner(resource.data.ownerUid) || isAdmin());
+      allow list: if isAuthenticated() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 27. Project Sync States (Authoritative autosave/sync state; server-written only)
+    // -------------------------------------------------------------
+    match /projectSyncStates/{projectId} {
+      allow get: if isValidProjectId(projectId) && (isOwner(resource.data.ownerUid) || isAdmin());
+      allow list: if isAuthenticated() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 28. Project Conflicts (Explicit conflict records & audits; server-written only)
+    // -------------------------------------------------------------
+    match /projectConflicts/{conflictId} {
+      allow get: if isValidProjectId(conflictId) && (isOwner(resource.data.ownerUid) || isAdmin());
+      allow list: if isAuthenticated() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 29. Snapshot Schedules (Durable backup schedules; server-written only)
+    // -------------------------------------------------------------
+    match /snapshotSchedules/{projectId} {
+      allow get: if isValidProjectId(projectId) && (isOwner(resource.data.ownerUid) || isAdmin());
+      allow list: if isAuthenticated() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 30. Snapshot Retention Policies (Server-enforced retention rules; server-written only)
+    // -------------------------------------------------------------
+    match /snapshotRetentionPolicies/{projectId} {
+      allow get: if isValidProjectId(projectId) && (isOwner(resource.data.ownerUid) || isAdmin());
+      allow list: if isAuthenticated() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // 31. Editor Sessions (Owner-scoped workspace editor state; server-written only)
+    // -------------------------------------------------------------
+    match /editorSessions/{sessionId} {
+      allow get: if isValidProjectId(sessionId) && (isOwner(resource.data.ownerUid) || isAdmin());
+      allow list: if isAuthenticated() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------
+    // Default Deny Catch-All (also blocks client access to authRateLimits)
+    // -------------------------------------------------------------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

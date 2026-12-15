@@ -1,0 +1,132 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSafeFilename(fileName) {
+      return fileName.size() >= 1 &&
+        fileName.size() <= 120 &&
+        !fileName.matches('.*\\.\\..*');
+    }
+
+    function isValidProjectId(projectId) {
+      return projectId.size() >= 4 &&
+        projectId.size() <= 64 &&
+        projectId.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidVfsFileId(fileId) {
+      return fileId.matches('^file_[a-f0-9]{16}$');
+    }
+
+    function isValidVfsRevisionId(revisionId) {
+      return revisionId.matches('^crev_[a-f0-9]{16}$');
+    }
+
+    function isImageFile() {
+      return request.resource.contentType in ['image/png', 'image/jpeg', 'image/webp'];
+    }
+
+    // Pinned strictly to the single named Ori V Studio Firestore database.
+    // No fallback to (default) database is permitted.
+    function isProjectOwner(projectId) {
+      return isSignedIn() &&
+        isValidProjectId(projectId) &&
+        firestore.exists(/databases/ai-studio-orivstudio-4de9cc89-43f0-4cf7-a2d3-61629be980bf/documents/projects/$(projectId)) &&
+        firestore.get(/databases/ai-studio-orivstudio-4de9cc89-43f0-4cf7-a2d3-61629be980bf/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+    }
+
+    // Legacy client-writable project storage paths require the project to be ACTIVE
+    // (or legacy documents without an explicit status field).
+    function isActiveProjectOwner(projectId) {
+      return isProjectOwner(projectId) && (
+        !('status' in firestore.get(/databases/ai-studio-orivstudio-4de9cc89-43f0-4cf7-a2d3-61629be980bf/documents/projects/$(projectId)).data) ||
+        firestore.get(/databases/ai-studio-orivstudio-4de9cc89-43f0-4cf7-a2d3-61629be980bf/documents/projects/$(projectId)).data.status == 'ACTIVE'
+      );
+    }
+
+    // 1. User Avatars: users/{userId}/avatars/{fileName} (max 2 MB, image only)
+    match /users/{userId}/avatars/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() &&
+        request.auth.uid == userId &&
+        isSafeFilename(fileName) &&
+        request.resource != null &&
+        request.resource.size <= 2 * 1024 * 1024 &&
+        isImageFile();
+      allow delete: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    // 2. Project Assets: projects/{projectId}/assets/{fileName} (max 10 MB, active project owner only)
+    match /projects/{projectId}/assets/{fileName} {
+      allow read: if isProjectOwner(projectId);
+      allow write: if isActiveProjectOwner(projectId) &&
+        isSafeFilename(fileName) &&
+        request.resource != null &&
+        request.resource.size <= 10 * 1024 * 1024 &&
+        request.resource.contentType in [
+          'image/png',
+          'image/jpeg',
+          'image/webp',
+          'application/json',
+          'application/pdf',
+          'text/plain'
+        ];
+      allow delete: if isActiveProjectOwner(projectId);
+    }
+
+    // 3. Project Exports: projects/{projectId}/exports/{fileName} (max 5 MB, JSON only, active owner only)
+    match /projects/{projectId}/exports/{fileName} {
+      allow read: if isProjectOwner(projectId);
+      allow write: if isActiveProjectOwner(projectId) &&
+        isSafeFilename(fileName) &&
+        request.resource != null &&
+        request.resource.size <= 5 * 1024 * 1024 &&
+        request.resource.contentType == 'application/json';
+      allow delete: if isActiveProjectOwner(projectId);
+    }
+
+    // 4. Project Firmware Artifacts: projects/{projectId}/firmware/{buildId}/{fileName} (max 8 MB, active owner only)
+    match /projects/{projectId}/firmware/{buildId}/{fileName} {
+      allow read: if isProjectOwner(projectId);
+      allow write: if isActiveProjectOwner(projectId) &&
+        isSafeFilename(buildId) &&
+        isSafeFilename(fileName) &&
+        fileName.matches('.*\\.(hex|elf|bin)$') &&
+        request.resource != null &&
+        request.resource.size <= 8 * 1024 * 1024 &&
+        request.resource.contentType in ['application/octet-stream', 'application/x-elf', 'text/plain'];
+      allow delete: if isActiveProjectOwner(projectId);
+    }
+
+    // 5. Community Thumbnails: community/{projectId}/thumbnails/{fileName} (max 3 MB, public read)
+    match /community/{projectId}/thumbnails/{fileName} {
+      allow read: if true;
+      allow write: if isActiveProjectOwner(projectId) &&
+        isSafeFilename(fileName) &&
+        request.resource != null &&
+        request.resource.size <= 3 * 1024 * 1024 &&
+        isImageFile();
+      allow delete: if isActiveProjectOwner(projectId);
+    }
+
+    // 6. Project Virtual File System Objects: projects/{projectId}/vfs/{fileId}/{revisionId}
+    //    Strictly project-owner readable with validated ID segments; ALL writes & deletes
+    //    happen exclusively server-side via Firebase Admin SDK so clients can never forge
+    //    storage keys, bypass SHA-256 verification, delete shared objects, or exceed quotas.
+    match /projects/{projectId}/vfs/{fileId}/{revisionId} {
+      allow read: if isProjectOwner(projectId) &&
+        isValidVfsFileId(fileId) &&
+        isValidVfsRevisionId(revisionId);
+      allow write, delete: if false;
+    }
+
+    // Default deny catch-all
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

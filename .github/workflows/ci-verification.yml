@@ -1,0 +1,91 @@
+name: Ori V Studio — Verification & Production Build
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+  pull_request:
+    branches:
+      - main
+      - develop
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_ENV: test
+  ORIV_EDITOR_DEPLOYMENT_MODE: single-instance
+  ORIV_SERVER_REPLICAS: "1"
+
+jobs:
+  verify-and-build:
+    name: Typecheck, Lint, Tests, and Next.js Production Build (>= 8 GB RAM)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Verify clean runner memory (>= 8 GB recommended)
+        run: |
+          free -m
+          node -v
+          npm -v
+
+      - name: Install dependencies cleanly
+        run: npm ci
+
+      - name: Run TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: Run ESLint across codebase
+        run: npm run lint
+
+      - name: Run Firebase Security Rules ESLint
+        run: npx eslint firestore.rules storage.rules
+
+      - name: Run Core, Auth, Security, Persistence, VFS, Editor, Terminal, Compiler & Hardware test suites
+        run: |
+          npx tsx --test \
+            lib/*.test.ts \
+            lib/firebase/firebase-architecture.test.ts \
+            server/auth/auth-system.test.ts \
+            server/security/*.test.ts \
+            features/users/*.test.ts \
+            features/workspaces/*.test.ts \
+            features/projects/*.test.ts \
+            features/filesystem/*.test.ts \
+            features/persistence/*.test.ts \
+            features/editor/*.test.ts \
+            features/terminal/*.test.ts \
+            features/compiler/*.test.ts \
+            features/hardware/*.test.ts
+
+      - name: Run Next.js production build
+        env:
+          NODE_ENV: production
+          NODE_OPTIONS: "--max-old-space-size=6144"
+        run: |
+          npm run build
+          test -f .next/standalone/server.js
+
+      - name: Upload standalone build metadata artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: next-build-diagnostics
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            .next/build-manifest.json
+            .next/app-build-manifest.json
+            .next/routes-manifest.json
