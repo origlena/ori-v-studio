@@ -25,7 +25,7 @@
 | **Short-Lived Signed URLs** | `?signedUrl=1` clamps `expiresInSeconds` strictly to `[30, 300]` seconds (default `120s`) and binds `response-content-disposition=attachment` + `response-content-type`. |
 | **SHA-256 Verification** | Computed on worker packaging, stored in `x-amz-meta-sha256` / `BuildJobRecord.artifacts`, and re-verified on download (`409 INTEGRITY_MISMATCH` on mismatch). |
 | **Content-Type & Magic Validation** | Validates `.hex` (Intel HEX checksum + EOF), `.elf` (`0x7F ELF`), `.bin` (`0xE9` Espressif / `0xAA 0x50` `partitions.bin`), `.map` (GNU ld headers), `.json` (`build-report.json`). |
-| **Size Limits** | `8 MB` single artifact cap; `16 MB` total per-build cap. |
+| **Size Limits** | `16 MB` single artifact cap (supports ESP32 ELF); `32 MB` total per-build cap. |
 | **Interrupted-Upload Recovery** | If any object upload fails mid-build, `storeBuildArtifacts()` immediately calls `storage.deleteBuildObjects(buildId)` to clean partial objects and returns validation errors so the build never transitions to `COMPLETED`. |
 | **Idempotent Persistence** | `writeObject()` verifies `HeadObject` `x-amz-meta-sha256` & size before redundant uploads. |
 | **Retention & Pruning** | `ARTIFACT_RETENTION_MS = 6 hours`; `pruneExpiredBuilds()` deletes expired build prefixes. |

@@ -17,8 +17,8 @@ import {
 } from './storage-adapter';
 
 export const ARTIFACT_ROOT_DIR = path.join(os.tmpdir(), 'oriv-artifacts');
-export const MAX_ARTIFACT_BYTES = 8 * 1024 * 1024; // 8 MB single artifact cap
-export const MAX_BUILD_TOTAL_ARTIFACT_BYTES = 16 * 1024 * 1024; // 16 MB per build cap
+export const MAX_ARTIFACT_BYTES = 16 * 1024 * 1024; // 16 MB single artifact cap (supports ESP32 ELF)
+export const MAX_BUILD_TOTAL_ARTIFACT_BYTES = 32 * 1024 * 1024; // 32 MB per build cap
 export const ARTIFACT_RETENTION_MS = 6 * 60 * 60 * 1000; // 6 hours
 
 let testArtifactStorageOverride: ArtifactStorageAdapter | null = null;
@@ -278,14 +278,14 @@ export async function storeBuildArtifacts(params: {
 
       if (lstat.size === 0 || lstat.size > MAX_ARTIFACT_BYTES) {
         validationErrors.push(
-          `Artifact ${baseName} size (${lstat.size} bytes) is outside allowed bounds (1 B - 8 MB).`
+          `Artifact ${baseName} size (${lstat.size} bytes) is outside allowed bounds (1 B - 16 MB).`
         );
         continue;
       }
 
       if (totalStoredBytes + lstat.size > MAX_BUILD_TOTAL_ARTIFACT_BYTES) {
         validationErrors.push(
-          `Total artifacts for build ${params.buildId} exceed the 16 MB storage cap.`
+          `Total artifacts for build ${params.buildId} exceed the 32 MB storage cap.`
         );
         continue;
       }

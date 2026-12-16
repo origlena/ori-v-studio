@@ -43,7 +43,7 @@ export interface ArtifactStorageAdapter {
 const SAFE_BUILD_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 const SAFE_FILE_NAME_RE = /^[a-zA-Z0-9._-]{1,96}$/;
 const SAFE_BUCKET_NAME_RE = /^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$/;
-const MAX_SINGLE_ARTIFACT_BYTES = 8 * 1024 * 1024;
+const MAX_SINGLE_ARTIFACT_BYTES = 16 * 1024 * 1024;
 const MAX_LIST_PAGES = 100;
 
 function unescapeXmlEntities(str: string): string {
@@ -122,7 +122,7 @@ export class LocalTempArtifactStorage implements ArtifactStorageAdapter {
     options?: ArtifactWriteOptions
   ): Promise<void> {
     if (buffer.length === 0 || buffer.length > MAX_SINGLE_ARTIFACT_BYTES) {
-      throw new Error('Artifact object size is outside allowed bounds (1 B - 8 MB).');
+      throw new Error('Artifact object size is outside allowed bounds (1 B - 16 MB).');
     }
     const buildDir = this.resolveSafePath(buildId);
     await fs.mkdir(buildDir, { recursive: true, mode: 0o700 });
@@ -429,7 +429,7 @@ export function createGcsV4SignedGetUrl(params: {
  * - Fails closed unless `ORIV_ARTIFACT_BUCKET` and provider credentials are configured.
  * - Strictly confines all object keys under `${prefix}/${buildId}/${fileName}`.
  * - Enforces private access (`Cache-Control: private, no-store`), SHA-256 verification,
- *   size bounds (1 B - 8 MB), content-type validation, and short-lived signed URLs (30-300s).
+ *   size bounds (1 B - 16 MB), content-type validation, and short-lived signed URLs (30-300s).
  * - Never deploys or modifies Firebase resources.
  */
 export class CloudObjectArtifactStorage implements ArtifactStorageAdapter {
@@ -648,7 +648,7 @@ export class CloudObjectArtifactStorage implements ArtifactStorageAdapter {
     options?: ArtifactWriteOptions
   ): Promise<void> {
     if (buffer.length === 0 || buffer.length > MAX_SINGLE_ARTIFACT_BYTES) {
-      throw new Error('Artifact object size is outside allowed bounds (1 B - 8 MB).');
+      throw new Error('Artifact object size is outside allowed bounds (1 B - 16 MB).');
     }
     const key = this.getObjectKey(buildId, fileName);
     const actualSha = sha256Hex(buffer);

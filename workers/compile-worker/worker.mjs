@@ -26,7 +26,7 @@ const MAX_FILE_BYTES = 100 * 1024;
 const MAX_TOTAL_BYTES = 512 * 1024;
 const MAX_OUTPUT_BYTES = 256 * 1024;
 const MAX_OUTPUT_LINES = 1000;
-const MAX_OUTPUT_ARTIFACTS_TOTAL_BYTES = 16 * 1024 * 1024;
+const MAX_OUTPUT_ARTIFACTS_TOTAL_BYTES = 32 * 1024 * 1024;
 
 const SAFE_PATH_RE =
   /^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+){0,3}\.(?:ino|cpp|c|h|hpp|txt|json)$/;
@@ -525,7 +525,7 @@ async function main() {
         outputDir: null,
         artifactFiles: [],
         failureCode: 'RESOURCE_LIMIT_EXCEEDED',
-        failureReason: 'Compiled firmware artifacts exceeded 16 MiB disk output limit.',
+        failureReason: 'Compiled firmware artifacts exceeded 32 MiB disk output limit.',
       });
       return;
     }

@@ -95,7 +95,12 @@ RUN if [ "$INSTALL_ESP32_CLASSIC" = "true" ]; then \
     fi
 
 # Remove temporary download archives to shrink final image
-RUN rm -rf /opt/oriv-toolchain/downloads/*
+RUN rm -rf /opt/oriv-toolchain/downloads/* \
+    /usr/local/lib/node_modules/npm \
+    /usr/local/lib/node_modules/corepack \
+    /usr/local/bin/npm \
+    /usr/local/bin/npx \
+    /usr/local/bin/corepack
 
 # Copy worker runner and create unprivileged user
 WORKDIR /worker
