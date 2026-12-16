@@ -33,11 +33,19 @@ import {
 import { validateCircuit } from '@/features/hardware/circuit-validator';
 import { generateCircuitNetlist } from '@/features/hardware/netlist';
 
-export type MobileStudioTab = 'circuit' | 'code' | 'components' | 'inspect' | 'console';
+export type MobileStudioTab =
+  | 'circuit'
+  | 'code'
+  | 'components'
+  | 'inspect'
+  | 'serial'
+  | 'console';
 export type BottomPanelTab =
   | 'build'
   | 'diagnostics'
   | 'history'
+  | 'serial'
+  | 'peripherals'
   | 'validation'
   | 'netlist'
   | 'console'

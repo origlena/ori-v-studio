@@ -5,6 +5,7 @@ import type { CircuitComponentNode } from '@/types';
 import type { HardwareBoardDefinition } from '@/features/hardware/board-metadata';
 import { getComponentDimensionsPx, mmToPx } from '@/features/hardware/board-renderer';
 import { BB_Y } from '@/features/hardware/breadboard';
+import { useRuntimeStore } from '@/stores/useRuntimeStore';
 
 interface BoardComponentsProps {
   definition: HardwareBoardDefinition;
@@ -27,6 +28,13 @@ export const BoardComponents = React.memo(function BoardComponents({
   node,
 }: BoardComponentsProps) {
   const { width, height } = getComponentDimensionsPx(definition);
+  const builtinLedHigh = useRuntimeStore((state) => Boolean(state.runtimeState?.builtinLedHigh));
+  const isRuntimeActive = useRuntimeStore(
+    (state) => state.uiStatus === 'Running' || state.uiStatus === 'Paused'
+  );
+  const livePeripheral = useRuntimeStore(
+    (state) => state.circuitSnapshot?.peripherals[node.instanceId]
+  );
 
   // ===========================================================================
   // 1. ARDUINO UNO R3 — Authentic Teal-Blue PCB with DIP ATmega328P, USB-B, DC Jack
@@ -242,9 +250,19 @@ export const BoardComponents = React.memo(function BoardComponents({
           {/* ON LED */}
           <rect x={mmToPx(58.0)} y={mmToPx(16.6)} width={9} height={5} rx={1} fill="#1E293B" />
           <rect x={mmToPx(58.3)} y={mmToPx(16.85)} width={5.5} height={3.2} rx={0.8} fill="#22C55E" />
-          {/* L LED */}
+          {/* L LED (Pin D13) */}
           <rect x={mmToPx(49.8)} y={mmToPx(16.6)} width={9} height={5} rx={1} fill="#1E293B" />
-          <rect x={mmToPx(50.1)} y={mmToPx(16.85)} width={5.5} height={3.2} rx={0.8} fill="#F59E0B" />
+          <rect
+            x={mmToPx(50.1)}
+            y={mmToPx(16.85)}
+            width={5.5}
+            height={3.2}
+            rx={0.8}
+            fill={builtinLedHigh ? '#FBBF24' : '#78350F'}
+          />
+          {builtinLedHigh && (
+            <circle cx={mmToPx(50.8)} cy={mmToPx(17.3)} r={8} fill="#F59E0B" opacity={0.45} />
+          )}
           {/* TX & RX LEDs */}
           <rect x={mmToPx(26.2)} y={mmToPx(23.5)} width={8} height={4.5} rx={0.8} fill="#F59E0B" opacity={0.85} />
           <rect x={mmToPx(26.2)} y={mmToPx(26.7)} width={8} height={4.5} rx={0.8} fill="#F59E0B" opacity={0.85} />
@@ -433,7 +451,16 @@ export const BoardComponents = React.memo(function BoardComponents({
 
         {/* SMD LEDs */}
         <rect x={mmToPx(10.5)} y={mmToPx(5.4)} width={5} height={3} fill="#22C55E" />
-        <rect x={mmToPx(10.5)} y={mmToPx(11.8)} width={5} height={3} fill="#F59E0B" />
+        <rect
+          x={mmToPx(10.5)}
+          y={mmToPx(11.8)}
+          width={5}
+          height={3}
+          fill={builtinLedHigh ? '#FBBF24' : '#78350F'}
+        />
+        {builtinLedHigh && (
+          <circle cx={mmToPx(11.1)} cy={mmToPx(12.2)} r={6} fill="#F59E0B" opacity={0.45} />
+        )}
       </g>
     );
   }
@@ -481,7 +508,17 @@ export const BoardComponents = React.memo(function BoardComponents({
         </g>
 
         {/* Green Onboard GP25 LED */}
-        <rect x={mmToPx(7.5)} y={mmToPx(5.2)} width={6} height={3.5} rx={0.6} fill="#22C55E" />
+        <rect
+          x={mmToPx(7.5)}
+          y={mmToPx(5.2)}
+          width={6}
+          height={3.5}
+          rx={0.6}
+          fill={builtinLedHigh ? '#4ADE80' : '#14532D'}
+        />
+        {builtinLedHigh && (
+          <circle cx={mmToPx(8.2)} cy={mmToPx(5.7)} r={6} fill="#22C55E" opacity={0.45} />
+        )}
 
         {/* 4 Mounting Holes */}
         {definition.mountingHoles?.map((h, i) => (
@@ -490,6 +527,47 @@ export const BoardComponents = React.memo(function BoardComponents({
             <circle cx={mmToPx(h.x)} cy={mmToPx(h.y)} r={mmToPx(h.diameterMm / 2)} fill="#080E1A" />
           </g>
         ))}
+      </g>
+    );
+  }
+
+  // ===========================================================================
+  // 4B. ARDUINO MEGA 2560 R3 (101.5 × 53.3 mm, ATmega2560-16AU)
+  // ===========================================================================
+  if (definition.id === 'arduino-mega-2560') {
+    return (
+      <g className="pointer-events-none">
+        <rect
+          x={0}
+          y={0}
+          width={width}
+          height={height}
+          rx={5}
+          fill="url(#pcb-arduino-blue)"
+          stroke="#004C59"
+          strokeWidth={1.5}
+        />
+        {/* USB-B & DC Jack */}
+        <rect x={-16} y={mmToPx(9.2)} width={mmToPx(16.2)} height={mmToPx(12.2)} rx={2} fill="url(#metal-steel)" stroke="#475569" strokeWidth={1.2} />
+        <rect x={-8} y={mmToPx(37.6)} width={mmToPx(14.5)} height={mmToPx(9.2)} rx={1.5} fill="#181C24" stroke="#0F172A" strokeWidth={1.2} />
+        {/* ATmega2560 QFP-100 Package */}
+        <rect x={mmToPx(44)} y={mmToPx(18)} width={mmToPx(16)} height={mmToPx(16)} rx={1.5} fill="#181B22" stroke="#475569" strokeWidth={1} />
+        <text x={mmToPx(52)} y={mmToPx(26.5)} fill="#CBD5E1" fontSize="6.5" fontWeight="700" fontFamily="var(--font-mono)" textAnchor="middle">
+          ATMEGA2560
+        </text>
+        {/* ON + L (D13) LEDs */}
+        <rect x={mmToPx(80)} y={mmToPx(16)} width={7} height={4} rx={0.8} fill="#22C55E" />
+        <rect
+          x={mmToPx(35)}
+          y={mmToPx(16)}
+          width={7}
+          height={4}
+          rx={0.8}
+          fill={builtinLedHigh ? '#FBBF24' : '#78350F'}
+        />
+        {builtinLedHigh && (
+          <circle cx={mmToPx(35.8)} cy={mmToPx(16.5)} r={8} fill="#F59E0B" opacity={0.45} />
+        )}
       </g>
     );
   }
@@ -542,8 +620,19 @@ export const BoardComponents = React.memo(function BoardComponents({
     };
     const p = palette[colorKey] ?? palette.red;
     const cx = width / 2;
+    const brightness = livePeripheral?.outputs.brightness ?? 0;
+    const lit = isRuntimeActive && brightness > 0.05;
     return (
       <g className="pointer-events-none">
+        {lit && (
+          <circle
+            cx={cx}
+            cy={24}
+            r={24}
+            fill={p.glow}
+            opacity={0.25 + brightness * 0.45}
+          />
+        )}
         {/* Metallic Leads (Anode longer left, Cathode right) */}
         <path d={`M ${cx - 6.3} 42 L ${cx - 6.3} 81`} stroke="#CBD5E1" strokeWidth={2.4} strokeLinecap="round" />
         <path d={`M ${cx + 6.3} 42 L ${cx + 6.3} 81`} stroke="#94A3B8" strokeWidth={2.4} strokeLinecap="round" />
@@ -555,16 +644,16 @@ export const BoardComponents = React.memo(function BoardComponents({
         {/* Translucent 5mm Dome */}
         <path
           d={`M ${cx - 14} 40 L ${cx - 14} 22 A 14 14 0 0 1 ${cx + 14} 22 L ${cx + 14} 40 Z`}
-          fill={p.main}
+          fill={lit ? p.glow : p.main}
           stroke={p.rim}
           strokeWidth={1.2}
-          opacity={0.92}
+          opacity={lit ? 0.98 : isRuntimeActive ? 0.45 : 0.92}
         />
         {/* Internal Lead Frame Silhouette */}
         <path d={`M ${cx - 5} 40 L ${cx - 5} 26 L ${cx - 2} 26`} stroke="#1E293B" strokeWidth={1.8} opacity={0.4} fill="none" />
         <path d={`M ${cx + 5} 40 L ${cx + 5} 24 L ${cx + 1} 28`} stroke="#1E293B" strokeWidth={2.4} opacity={0.45} fill="none" />
         {/* Specular Highlight */}
-        <ellipse cx={cx - 5.5} cy={18} rx={3.2} ry={6.5} fill={p.glow} opacity={0.65} />
+        <ellipse cx={cx - 5.5} cy={18} rx={3.2} ry={6.5} fill={p.glow} opacity={lit ? 0.95 : 0.65} />
         <text x={cx - 11} y={66} fill="#94A3B8" fontSize="7" fontWeight="700" fontFamily="var(--font-mono)">+</text>
         <text x={cx + 10} y={66} fill="#94A3B8" fontSize="7" fontWeight="700" fontFamily="var(--font-mono)">−</text>
       </g>
@@ -691,17 +780,120 @@ export const BoardComponents = React.memo(function BoardComponents({
   }
 
   if (definition.id === 'actuator-sg90') {
+    const angleDeg = livePeripheral?.outputs.angleDeg ?? 90;
+    const hornRotation = angleDeg - 90;
     return (
       <g className="pointer-events-none">
         <rect x={8} y={14} width={width - 34} height={height - 28} rx={4} fill="#1D4ED8" opacity={0.85} stroke="#1E3A8A" strokeWidth={1.3} />
         {/* Mounting Tabs */}
         <rect x={2} y={32} width={8} height={36} rx={2} fill="#2563EB" />
-        {/* White Servo Horn */}
-        <circle cx={42} cy={height / 2} r={16} fill="#F8FAFC" stroke="#94A3B8" strokeWidth={1.2} />
-        <rect x={36} y={10} width={12} height={42} rx={6} fill="#F8FAFC" stroke="#94A3B8" strokeWidth={1} />
-        <circle cx={42} cy={height / 2} r={4} fill="#64748B" />
+        {/* White Servo Horn rotated dynamically */}
+        <g transform={`rotate(${hornRotation}, 42, ${height / 2})`}>
+          <circle cx={42} cy={height / 2} r={16} fill="#F8FAFC" stroke="#94A3B8" strokeWidth={1.2} />
+          <rect x={36} y={10} width={12} height={42} rx={6} fill="#F8FAFC" stroke="#94A3B8" strokeWidth={1} />
+          <circle cx={42} cy={height / 2} r={4} fill="#64748B" />
+        </g>
         <text x={82} y={height / 2 + 3} fill="#DBEAFE" fontSize="8" fontWeight="800" fontFamily="var(--font-mono)" textAnchor="middle">
-          SG90
+          {isRuntimeActive ? `${angleDeg}°` : 'SG90'}
+        </text>
+      </g>
+    );
+  }
+
+  if (definition.id === 'passive-rgb-led') {
+    const rgb = livePeripheral?.outputs.rgb ?? [0, 0, 0];
+    const lit = isRuntimeActive && (rgb[0] > 0 || rgb[1] > 0 || rgb[2] > 0);
+    const fillCol = lit ? `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})` : '#CBD5E1';
+    const cx = width / 2;
+    return (
+      <g className="pointer-events-none">
+        {lit && <circle cx={cx} cy={26} r={24} fill={fillCol} opacity={0.45} />}
+        <path d={`M ${cx - 14} 44 L ${cx - 14} 24 A 14 14 0 0 1 ${cx + 14} 24 L ${cx + 14} 44 Z`} fill={fillCol} stroke="#475569" strokeWidth={1.2} />
+        <rect x={cx - 17} y={44} width={34} height={5} rx={1} fill="#334155" />
+        <text x={cx} y={62} fill="#94A3B8" fontSize="6.5" fontWeight="700" fontFamily="var(--font-mono)" textAnchor="middle">
+          RGB
+        </text>
+      </g>
+    );
+  }
+
+  if (definition.id === 'display-lcd1602' || definition.id === 'display-lcd1602-i2c') {
+    const lines = livePeripheral?.outputs.lcdLines ?? ['ORI V STUDIO    ', '16x2 LCD READY  '];
+    return (
+      <g className="pointer-events-none">
+        <rect x={0} y={0} width={width} height={height} rx={4} fill="#0F766E" stroke="#134E4A" strokeWidth={1.5} />
+        <rect x={16} y={24} width={width - 32} height={height - 44} rx={3} fill="#052E16" stroke="#1E293B" strokeWidth={1.5} />
+        <rect x={24} y={32} width={width - 48} height={height - 60} rx={2} fill="#14532D" />
+        <text x={34} y={58} fill="#86EFAC" fontSize="13" fontWeight="700" fontFamily="var(--font-mono)">
+          {lines[0]}
+        </text>
+        <text x={34} y={84} fill="#86EFAC" fontSize="13" fontWeight="700" fontFamily="var(--font-mono)">
+          {lines[1]}
+        </text>
+      </g>
+    );
+  }
+
+  if (definition.id === 'passive-potentiometer') {
+    const pct = Number(livePeripheral?.inputs.position ?? 50);
+    const rot = -135 + (pct / 100) * 270;
+    const cx = width / 2;
+    const cy = height / 2 - 4;
+    return (
+      <g className="pointer-events-none">
+        <rect x={4} y={4} width={width - 8} height={height - 14} rx={4} fill="#334155" stroke="#1E293B" strokeWidth={1.2} />
+        <circle cx={cx} cy={cy} r={22} fill="#0F172A" stroke="#64748B" strokeWidth={1.5} />
+        <g transform={`rotate(${rot}, ${cx}, ${cy})`}>
+          <line x1={cx} y1={cy} x2={cx} y2={cy - 18} stroke="#38BDF8" strokeWidth={3} strokeLinecap="round" />
+        </g>
+        <text x={cx} y={height - 16} fill="#E2E8F0" fontSize="6.5" fontFamily="var(--font-mono)" textAnchor="middle">
+          {pct}%
+        </text>
+      </g>
+    );
+  }
+
+  if (definition.id === 'passive-toggle-switch') {
+    const closed = Boolean(livePeripheral?.inputs.closed);
+    return (
+      <g className="pointer-events-none">
+        <rect x={6} y={6} width={width - 12} height={height - 16} rx={3} fill="#475569" stroke="#1E293B" strokeWidth={1.2} />
+        <rect x={14} y={14} width={width - 28} height={14} rx={2} fill="#0F172A" />
+        <rect
+          x={closed ? width / 2 : 16}
+          y={15}
+          width={(width - 32) / 2}
+          height={12}
+          rx={2}
+          fill={closed ? '#22C55E' : '#94A3B8'}
+        />
+      </g>
+    );
+  }
+
+  if (definition.id === 'actuator-buzzer') {
+    const hz = livePeripheral?.outputs.buzzerHz ?? 0;
+    const cx = width / 2;
+    const cy = height / 2 - 2;
+    return (
+      <g className="pointer-events-none">
+        <circle cx={cx} cy={cy} r={24} fill="#1E293B" stroke={hz > 0 ? '#F59E0B' : '#475569'} strokeWidth={1.5} />
+        <circle cx={cx} cy={cy} r={6} fill="#0F172A" stroke="#94A3B8" strokeWidth={1} />
+        <text x={cx} y={cy + 16} fill="#FDE68A" fontSize="6.2" fontFamily="var(--font-mono)" textAnchor="middle">
+          {hz > 0 ? `${hz}Hz` : 'BUZZ'}
+        </text>
+      </g>
+    );
+  }
+
+  if (definition.id === 'actuator-dc-motor') {
+    const dir = livePeripheral?.outputs.motorDirection ?? 'COAST';
+    const spd = livePeripheral?.outputs.motorSpeedPct ?? 0;
+    return (
+      <g className="pointer-events-none">
+        <rect x={4} y={8} width={width - 18} height={height - 16} rx={6} fill="url(#metal-steel)" stroke="#475569" strokeWidth={1.3} />
+        <text x={(width - 10) / 2} y={height / 2 + 3} fill="#0F172A" fontSize="7.5" fontWeight="800" fontFamily="var(--font-mono)" textAnchor="middle">
+          {spd > 0 ? `${dir} ${spd}%` : 'DC MOTOR'}
         </text>
       </g>
     );

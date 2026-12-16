@@ -23,6 +23,7 @@ import { BuildButton } from '@/features/compiler/components/BuildButton';
 import { BuildConfiguration } from '@/features/compiler/components/BuildConfiguration';
 import { CompilerStatus } from '@/features/compiler/components/CompilerStatus';
 import { FirmwareDownload } from '@/features/compiler/components/FirmwareDownload';
+import { RuntimeControlsBar } from './RuntimeControlsBar';
 
 export function StudioToolbar() {
   const activeProject = useWorkspaceStore((state) => state.activeProject);
@@ -133,16 +134,18 @@ export function StudioToolbar() {
           <FirmwareDownload />
         </div>
 
+        <RuntimeControlsBar />
+
         <div
           role="group"
           aria-label="Electrical check shell controls"
-          className="hidden md:flex items-center gap-1 rounded-md border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-[#080E1A]"
+          className="hidden xl:flex items-center gap-1 rounded-md border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-[#080E1A]"
         >
           <button
             type="button"
             onClick={triggerRunShellCheck}
             aria-label="Run deterministic electrical validation check"
-            title="Run Electrical Rule & Netlist Check (Live firmware runtime simulation is planned for Sprint 04)"
+            title="Run Deterministic Electrical Rule & Netlist Check"
             className={`inline-flex h-7 items-center gap-1.5 rounded px-2 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
               simulationStatus === SimulationShellStatus.SHELL_CHECK
                 ? 'bg-blue-600 text-white'

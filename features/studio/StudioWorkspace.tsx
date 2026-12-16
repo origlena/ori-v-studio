@@ -2,15 +2,17 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Code2, Cpu, FolderKanban, Layers, ShieldCheck, Terminal } from 'lucide-react';
+import { Code2, Cpu, FolderKanban, Layers, ShieldCheck, Terminal, TerminalSquare } from 'lucide-react';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useAuthStore } from '@/stores/useAuthStore';
+import { useRuntimeStore } from '@/stores/useRuntimeStore';
 import { useWorkspaceStore, type MobileStudioTab } from '@/stores/useWorkspaceStore';
 import { StudioToolbar } from './StudioToolbar';
 import { ComponentLibraryPanel } from './ComponentLibraryPanel';
 import { CircuitCanvasShell } from './CircuitCanvasShell';
 import { CodeEditorPanel } from './CodeEditorPanel';
 import { SimulationConsolePanel } from './SimulationConsolePanel';
+import { SerialMonitorPanel } from './SerialMonitorPanel';
 import { StudioBottomDock } from './StudioBottomDock';
 import { EmptyState } from '@/components/ui/EmptyState';
 
@@ -53,6 +55,12 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
       loadProjectIntoWorkspace(matchedProject, storageMode !== 'firebase');
     }
   }, [matchedProject, loadProjectIntoWorkspace, storageMode]);
+
+  useEffect(() => {
+    return () => {
+      void useRuntimeStore.getState().disposeRuntime();
+    };
+  }, []);
 
   const startResize = (
     axis: 'left' | 'right' | 'console',
@@ -167,6 +175,7 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
     { id: 'circuit', label: 'Circuit', icon: Layers },
     { id: 'code', label: 'Code', icon: Code2 },
     { id: 'components', label: 'Parts', icon: Cpu },
+    { id: 'serial', label: 'Serial', icon: TerminalSquare },
     { id: 'inspect', label: 'Inspect', icon: ShieldCheck },
     { id: 'console', label: 'Console', icon: Terminal },
   ];
@@ -255,13 +264,14 @@ export function StudioWorkspace({ projectId }: { projectId: string }) {
             {mobileTab === 'circuit' && <CircuitCanvasShell />}
             {mobileTab === 'code' && <CodeEditorPanel />}
             {mobileTab === 'components' && <ComponentLibraryPanel />}
+            {mobileTab === 'serial' && <SerialMonitorPanel />}
             {mobileTab === 'inspect' && <StudioBottomDock />}
             {mobileTab === 'console' && <SimulationConsolePanel />}
           </div>
 
           <nav
             aria-label="Mobile workspace panel switcher"
-            className="grid h-14 shrink-0 grid-cols-5 border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B1221]"
+            className="grid h-14 shrink-0 grid-cols-6 border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B1221]"
           >
             {MOBILE_TABS.map((tab) => {
               const Icon = tab.icon;

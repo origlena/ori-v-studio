@@ -13,6 +13,7 @@ import {
   resolvePinDefinition,
 } from './board-registry';
 import {
+  ARDUINO_MEGA_2560_BOARD,
   ARDUINO_NANO_V3_BOARD,
   ARDUINO_UNO_R3_BOARD,
   ESP32_DEVKIT_V1_BOARD,
@@ -42,19 +43,21 @@ import { PROJECT_TEMPLATES } from '@/config/templates';
 import { updateProjectSchema } from '@/lib/validation';
 import { serializeProjectForExport } from '@/lib/workspace-logic';
 
-test('all four target hardware boards exist with accurate dimensions, logic voltage, and unique pin IDs', () => {
-  assert.equal(SELECTABLE_BOARDS.length, 4);
+test('all five target hardware boards exist with accurate dimensions, logic voltage, and unique pin IDs', () => {
+  assert.equal(SELECTABLE_BOARDS.length, 5);
   const targets = SELECTABLE_BOARDS.map((b) => b.targetBoard);
   assert.deepEqual(targets, [
     TargetBoard.ARDUINO_UNO,
-    TargetBoard.ESP32_DEVKIT,
     TargetBoard.ARDUINO_NANO,
+    TargetBoard.ARDUINO_MEGA,
+    TargetBoard.ESP32_DEVKIT,
     TargetBoard.RASPBERRY_PI_PICO,
   ]);
 
   assert.equal(ARDUINO_UNO_R3_BOARD.logicVoltage, 5);
   assert.equal(ESP32_DEVKIT_V1_BOARD.logicVoltage, 3.3);
   assert.equal(ARDUINO_NANO_V3_BOARD.logicVoltage, 5);
+  assert.equal(ARDUINO_MEGA_2560_BOARD.logicVoltage, 5);
   assert.equal(RASPBERRY_PI_PICO_BOARD.logicVoltage, 3.3);
 
   for (const board of SELECTABLE_BOARDS) {

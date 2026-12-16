@@ -128,7 +128,7 @@ export interface ConsoleEntry {
   id: string;
   timestamp: string;
   level: 'info' | 'warning' | 'error' | 'system';
-  source: 'workspace' | 'shell' | 'firebase' | 'editor' | 'compiler';
+  source: 'workspace' | 'shell' | 'firebase' | 'editor' | 'compiler' | 'runtime';
   message: string;
 }
 

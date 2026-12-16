@@ -3,20 +3,25 @@
 import React, { useMemo } from 'react';
 import {
   AlertCircle,
+  Cpu,
   Hammer,
   History,
   Network,
   ShieldCheck,
   SquareTerminal,
   Terminal,
+  TerminalSquare,
 } from 'lucide-react';
 import { useWorkspaceStore, type BottomPanelTab } from '@/stores/useWorkspaceStore';
 import { useCompilerStore } from '@/stores/useCompilerStore';
+import { useRuntimeStore } from '@/stores/useRuntimeStore';
 import { validateCircuit } from '@/features/hardware/circuit-validator';
 import { generateCircuitNetlist } from '@/features/hardware/netlist';
 import { ValidationPanel } from './ValidationPanel';
 import { NetlistPanel } from './NetlistPanel';
 import { SimulationConsolePanel } from './SimulationConsolePanel';
+import { SerialMonitorPanel } from './SerialMonitorPanel';
+import { PeripheralInspectorPanel } from './PeripheralInspectorPanel';
 import { BuildOutputPanel } from '@/features/compiler/components/BuildOutputPanel';
 import { DiagnosticList } from '@/features/compiler/components/DiagnosticList';
 import { BuildHistory } from '@/features/compiler/components/BuildHistory';
@@ -37,6 +42,8 @@ export function StudioBottomDock() {
   const buildHistory = useCompilerStore((state) => state.buildHistory);
   const terminalExecution = useTerminalStore((state) => state.activeExecution);
   const terminalCapabilities = useTerminalStore((state) => state.capabilities);
+  const runtimeUiStatus = useRuntimeStore((state) => state.uiStatus);
+  const serialLogCount = useRuntimeStore((state) => state.serialLogs.length);
 
   const currentBuild = inspectedBuild ?? activeBuild;
   const projectHistoryCount = useMemo(
@@ -101,6 +108,20 @@ export function StudioBottomDock() {
       label: 'Build History',
       icon: History,
       meta: `${projectHistoryCount}`,
+    },
+    {
+      id: 'serial',
+      label: 'Serial Monitor',
+      icon: TerminalSquare,
+      meta: serialLogCount > 0 ? `${serialLogCount}` : runtimeUiStatus.toLowerCase(),
+      highlightError: runtimeUiStatus === 'Runtime error',
+    },
+    {
+      id: 'peripherals',
+      label: 'Peripherals & CPU',
+      icon: Cpu,
+      meta: runtimeUiStatus.toLowerCase(),
+      highlightError: runtimeUiStatus === 'Runtime error',
     },
     {
       id: 'validation',
@@ -188,6 +209,8 @@ export function StudioBottomDock() {
         {bottomPanelTab === 'build' && <BuildOutputPanel />}
         {bottomPanelTab === 'diagnostics' && <DiagnosticList />}
         {bottomPanelTab === 'history' && <BuildHistory />}
+        {bottomPanelTab === 'serial' && <SerialMonitorPanel />}
+        {bottomPanelTab === 'peripherals' && <PeripheralInspectorPanel />}
         {bottomPanelTab === 'validation' && <ValidationPanel />}
         {bottomPanelTab === 'netlist' && <NetlistPanel />}
         {bottomPanelTab === 'console' && <SimulationConsolePanel />}

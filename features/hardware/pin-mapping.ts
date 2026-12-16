@@ -5,6 +5,10 @@ import {
   BREADBOARD_PINS,
   BREADBOARD_WIDTH_MM,
 } from './breadboard';
+import {
+  ARDUINO_MEGA_2560_BOARD,
+  EXTENDED_HARDWARE_DEFINITIONS,
+} from './extended-components';
 
 const PITCH = 2.54;
 
@@ -1417,4 +1421,7 @@ export const ALL_HARDWARE_DEFINITIONS: HardwareBoardDefinition[] = [
   SG90_DEF,
   SSD1306_DEF,
   MQTT_BRIDGE_DEF,
+  ...EXTENDED_HARDWARE_DEFINITIONS,
 ];
+
+export { ARDUINO_MEGA_2560_BOARD };

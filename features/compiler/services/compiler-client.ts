@@ -185,6 +185,49 @@ export async function downloadFirmwareArtifact(
 }
 
 /**
+ * Downloads a verified firmware artifact as raw bytes (`Uint8Array`) for the
+ * client-side Web Worker hardware emulator, checking SHA-256 integrity when supported.
+ */
+export async function fetchFirmwareArtifactBytes(
+  buildId: string,
+  fileName: string,
+  isDemoMode: boolean,
+  expectedSha256?: string
+): Promise<{ bytes: Uint8Array; sha256: string | null }> {
+  const headers = await buildAuthHeaders(isDemoMode);
+  const url = `/api/builds/${encodeURIComponent(buildId)}/artifacts?file=${encodeURIComponent(
+    fileName
+  )}${isDemoMode ? '&demo=1' : ''}`;
+
+  const res = await fetch(url, {
+    method: 'GET',
+    headers,
+    cache: 'no-store',
+  });
+
+  if (!res.ok) {
+    const errData = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errData.error || `Failed to fetch compiled firmware (${res.status}).`);
+  }
+
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  const headerSha = res.headers.get('X-Artifact-SHA256');
+  const expected = expectedSha256 || headerSha || null;
+
+  if (expected && typeof crypto !== 'undefined' && crypto.subtle) {
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    const actualHex = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    if (actualHex !== expected.toLowerCase()) {
+      throw new Error('Firmware SHA-256 verification failed in browser.');
+    }
+  }
+
+  return { bytes, sha256: expected };
+}
+
+/**
  * Connects to the authenticated SSE build stream (`GET /api/builds/[id]/stream`)
  * using fetch ReadableStream so Bearer tokens and `Last-Event-ID` are supported cleanly.
  */
