@@ -37,4 +37,4 @@ Per project rule (*"Frozen Phase 07–09 production code must not be modified wi
 - **GitHub Push:** **RESOLVED via SSH** (`feat/hardware-backend-verification` pushed cleanly to `git@github.com:origlena/ori-v-studio.git`).
 - **Google AI Studio Sync:** No CLI/API sync endpoint or tool exists in this workspace (`BLOCKED`).
 - **Actual Linux Isolation:** Container compile isolation **VERIFIED in CI Docker** (`Run 49698274503` for all 6 Tier-1 boards); Phase 08 live container terminal isolation & host `bwrap` namespace isolation remain **`NOT VERIFIED`**.
-- **Production Build:** `BLOCKED` locally (`lightningcss.android-arm64.node` missing); triggered via `ci-verification.yml` on `ubuntu-latest` with this commit.
+- **Production Build:** `BLOCKED` locally (`lightningcss.android-arm64.node` missing); **VERIFIED IN CI** (`ci-verification.yml` `Run 49700362980`, `27.6s`, `.next/standalone/server.js` confirmed).

@@ -13,6 +13,7 @@
 - **Overall Backend Readiness:** **`C. RELEASE BLOCKED` (NOT PRODUCTION READY)**
 - **Local Static & Unit/API Regression Verification:** **`PASS`** (`30/30` test files exited `0`, `158` tests: `157` pass, `0` fail, `1` honestly skipped; `0` TS errors; `0` ESLint errors)
 - **Live Next.js API Security & Fail-Closed Probe:** **`PASS`** (`401`, `200` demo targets, `503` fail-closed enqueue)
+- **CI Verification & Next.js Production Build (`Run 49700362980`):** **`PASS`** (`ubuntu-latest`, `2m48s`: `npm ci`, `tsc` `0` errors, `eslint` `0` errors, `157` pass / `0` fail / `1` skip in `18.70s`, `next build` compiled in `27.6s`, `.next/standalone/server.js` verified)
 - **Local Production Build (`npm run build`):** **`BLOCKED`** on Android/Termux `aarch64` (`Cannot find module '../lightningcss.android-arm64.node'`)
 - **Local Live Hardware Compilation & Sandbox Isolation:** **`BLOCKED`** (`docker`, `podman`, `bwrap`, `nsjail`, `firejail`, `arduino-cli`, `avr-gcc`, `xtensa-esp32-elf-gcc`, `esptool`, `java`, `firebase` absent on host)
 - **GitHub Push / CI Docker Build (`Run 49698274503`):** **`PASS`** (`feat/hardware-backend-verification` pushed; all 6 Tier-1 boards — AVR Uno/Mega/Nano New/Nano Old + Classic ESP32 DevKit V1/Generic — compiled in `--network=none --read-only --cap-drop=ALL --tmpfs /tmp:rw,noexec,nosuid` Docker with verified `sha256sum`)
@@ -29,7 +30,8 @@
 | ESLint (App + Security Rules) | `npm run lint` | `0` | `0` errors, `1` pre-existing warning (`storage.rules:107`) | **PASS** |
 | Complete 30-File Regression Suite | `NODE_ENV=test ORIV_EDITOR_DEPLOYMENT_MODE=single-instance ORIV_SERVER_REPLICAS=1 npx tsx --test <30 files>` | `0` | `158` tests: `157` pass, `0` fail, `1` skipped (`12,659.88 ms` runner / `14,368 ms` wall) | **PASS** |
 | Live Next.js Dev API Probe | `npx next dev -H 127.0.0.1 -p 3098` + `fetch()` | `0` | Ready `9601 ms`; `GET /api/builds` `401`; `GET /api/builds/targets` (demo) `200`; `GET /api/builds/history` `401`; `POST /api/builds` (demo) `503` fail-closed | **PASS** |
-| Next.js Production Build (Local) | `npm run build` | `1` | Missing `lightningcss.android-arm64.node` (`39s`) | **BLOCKED** |
+| Next.js Production Build (GitHub Actions `ubuntu-latest`) | `ci-verification.yml` (`Run 49700362980`) | `0` | `npm ci`, `tsc`, `eslint`, `158` tests (`157` pass, `1` skip), `next build` (`27.6s`), `.next/standalone/server.js` verified | **PASS** |
+| Next.js Production Build (Local Android ARM64) | `npm run build` | `1` | Missing `lightningcss.android-arm64.node` (`39s`) | **BLOCKED** |
 | Live AVR & ESP32 Compilation (Local) | `compiler-engine.test.ts` live tests | `0` | Host toolchain/isolation absent (`1` skipped, ESP32 verified fail-closed `COMPILER_ISOLATION_UNAVAILABLE`) | **BLOCKED** |
 | Live Linux Namespace / Container Isolation | `command -v docker podman bwrap nsjail firejail` | — | All 5 binaries absent locally; actual Linux isolation **NOT VERIFIED** | **BLOCKED** / **NOT VERIFIED** |
 | Firebase Emulator Suite | `command -v java firebase` | — | `java` and `firebase` CLI absent locally | **BLOCKED** |
