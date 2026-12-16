@@ -8,9 +8,12 @@ import { BoardComponents } from './BoardComponents';
 import { BoardSilkscreen } from './BoardSilkscreen';
 import { PinRenderer, type PinVisualStatus } from './PinRenderer';
 
+import type { SimulationNodeVisual } from '@/features/simulation/types/simulation.types';
+
 interface HardwareRendererProps {
   node: CircuitComponentNode;
   definition: HardwareBoardDefinition;
+  simVisual?: SimulationNodeVisual;
   isSelected: boolean;
   hasValidationError: boolean;
   hasValidationWarning: boolean;
@@ -26,6 +29,7 @@ interface HardwareRendererProps {
 export const HardwareRenderer = React.memo(function HardwareRenderer({
   node,
   definition,
+  simVisual,
   isSelected,
   hasValidationError,
   hasValidationWarning,
@@ -62,7 +66,7 @@ export const HardwareRenderer = React.memo(function HardwareRenderer({
     >
       {/* Realistic Hardware Drop Shadow */}
       <g filter="url(#pcb-drop-shadow)">
-        <BoardComponents definition={definition} node={node} />
+        <BoardComponents definition={definition} node={node} simVisual={simVisual} />
       </g>
 
       {/* Authentic Silkscreen Layer */}

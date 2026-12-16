@@ -402,7 +402,7 @@ export function SettingsView() {
                   GitHub Repository Sync (ori-v-studio)
                 </p>
                 <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-                  Codebase is GitHub-ready; live OAuth push/pull sync is scheduled for Sprint 02.
+                  Repository export and portable .ori.json bundle workflows ready for Git-tracked firmware.
                 </p>
               </div>
             </div>
@@ -467,8 +467,7 @@ export function SettingsView() {
             </span>
           </div>
           <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
-            Billing integration is not enabled in Sprint 01. Upgrade paths will activate with Pro
-            cloud simulation quotas.
+            Student &amp; Maker tier is active with unlimited Local Runtime compilation and browser AVR simulation.
           </p>
           <div className="mt-4">
             <Link

@@ -53,7 +53,7 @@ jobs:
       - name: Run Firebase Security Rules ESLint
         run: npx eslint firestore.rules storage.rules
 
-      - name: Run Core, Auth, Security, Persistence, VFS, Editor, Terminal, Compiler & Hardware test suites
+      - name: Run Core, Auth, Security, Persistence, VFS, Editor, Terminal, Compiler, Hardware, Dependencies, Local Runtime & Simulation test suites
         run: |
           npx tsx --test \
             lib/*.test.ts \
@@ -68,7 +68,10 @@ jobs:
             features/editor/*.test.ts \
             features/terminal/*.test.ts \
             features/compiler/*.test.ts \
-            features/hardware/*.test.ts
+            features/hardware/*.test.ts \
+            features/dependencies/*.test.ts \
+            features/local-runtime/*.test.ts \
+            features/simulation/*.test.ts
 
       - name: Run Next.js production build
         env:

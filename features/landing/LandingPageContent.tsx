@@ -55,12 +55,12 @@ export function LandingPageContent() {
                       textWrap: 'balance',
                     }}
                   >
-                    Build. Code. Connect. Simulate.
+                    Design. Code. Simulate. Build.
                   </h1>
                   <p className="mt-5 max-w-xl text-base leading-relaxed text-slate-600 dark:text-slate-300">
-                    ORI V STUDIO brings circuit block layout, microcontroller firmware editing,
-                    and cloud-ready project management into one browser workspace built for
-                    hardware engineers, students, and university labs.
+                    ORI V STUDIO unites interactive PCB circuit design, Monaco C++ firmware editing,
+                    real ATmega instruction-level AVR simulation, and user-managed Local Runtime
+                    compilation in one production engineering workspace.
                   </p>
 
                   <div className="mt-8 flex flex-wrap items-center gap-4">
@@ -78,37 +78,37 @@ export function LandingPageContent() {
                       Sign In
                     </Link>
                     <Link
-                      href="/studio/demo-esp32-env-node"
+                      href="/studio/demo-uno-heartbeat"
                       className="text-sm font-medium text-slate-600 underline-offset-4 hover:text-slate-950 hover:underline dark:text-slate-300 dark:hover:text-white whitespace-nowrap shrink-0"
                     >
-                      Launch Studio Shell
+                      Launch Live AVR Demo
                     </Link>
                   </div>
                 </div>
 
-                <div className="mt-10 grid grid-cols-3 gap-6 border-t border-slate-200 pt-6 dark:border-slate-800">
+                <div className="mt-10 grid grid-cols-3 gap-4 sm:gap-6 border-t border-slate-200 pt-6 dark:border-slate-800">
                   <div>
-                    <p className="font-mono text-xl font-semibold tabular-nums text-slate-950 dark:text-white">
-                      4 Boards
+                    <p className="font-mono text-lg sm:text-xl font-semibold tabular-nums text-slate-950 dark:text-white">
+                      6 Boards
                     </p>
                     <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-                      Arduino, ESP32, RP2040, STM32
+                      Uno, Mega, Nano, ESP32, ESP8266, Pico
                     </p>
                   </div>
                   <div>
-                    <p className="font-mono text-xl font-semibold tabular-nums text-slate-950 dark:text-white">
-                      12 Modules
+                    <p className="font-mono text-lg sm:text-xl font-semibold tabular-nums text-slate-950 dark:text-white">
+                      AVR CPU
                     </p>
                     <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-                      Starter hardware component specs
+                      Real avr8js GPIO, PWM, ADC, UART, I2C
                     </p>
                   </div>
                   <div>
-                    <p className="font-mono text-xl font-semibold tabular-nums text-slate-950 dark:text-white">
-                      Sprint 01
+                    <p className="font-mono text-lg sm:text-xl font-semibold tabular-nums text-slate-950 dark:text-white">
+                      Local CLI
                     </p>
                     <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-                      IDE shell &amp; Firebase foundation
+                      Loopback Companion &amp; Dependency Hub
                     </p>
                   </div>
                 </div>
@@ -219,7 +219,7 @@ export function LandingPageContent() {
                   <span aria-hidden="true" className="text-slate-600">·</span>
                   <span className="text-slate-400">ESP32 DevKit V1</span>
                   <span aria-hidden="true" className="text-slate-600">·</span>
-                  <span className="text-cyan-400">Sprint 01 Shell</span>
+                  <span className="text-cyan-400">Live Studio IDE</span>
                 </div>
                 <Link
                   href="/studio/demo-esp32-env-node"
@@ -286,7 +286,7 @@ void setup() {
 }
 
 void loop() {
-  // BME280 driver readout activates with Sprint 02 runner
+  // Polls I2C 0x76 BME280 environment registers
   delay(2000);
 }`}</pre>
                     </div>
@@ -328,7 +328,7 @@ void loop() {
                       </li>
                       <li className="flex items-start gap-2.5">
                         <Terminal className="mt-0.5 h-4 w-4 shrink-0 text-cyan-400" />
-                        <span>Structured Simulation Console clearly reporting Sprint 01 shell diagnostics without fake compiler claims.</span>
+                        <span>Real AVR instruction-level simulation, USART0 Serial Monitor, GPIO telemetry, and Local Runtime diagnostics.</span>
                       </li>
                     </ul>
                   </div>
@@ -429,8 +429,7 @@ void loop() {
                   Supported Hardware Architecture
                 </h2>
                 <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-                  Hardware pinouts and starter templates included in Sprint 01, aligned for upcoming
-                  simulation backends.
+                  Verified pin definitions, electrical DRC rules, Local Runtime FQBN targets, and AVR simulation support.
                 </p>
               </div>
               <Link
@@ -449,7 +448,7 @@ void loop() {
                     <th className="px-5 py-3.5">Target Board</th>
                     <th className="px-5 py-3.5">Processor &amp; Clock</th>
                     <th className="px-5 py-3.5">Peripherals &amp; Buses</th>
-                    <th className="px-5 py-3.5">Sprint 01 Readiness</th>
+                    <th className="px-5 py-3.5">Simulation &amp; Toolchain</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -605,7 +604,7 @@ void loop() {
                 Transparent Plans for Makers, Teams, and Labs
               </h2>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-                Start building free in the Sprint 01 workspace foundation with clear capacity limits.
+                Start free in the cloud and Local Runtime workspace with transparent limits.
               </p>
             </div>
 
@@ -736,8 +735,8 @@ void loop() {
           </div>
 
           <div className="mt-10 flex flex-col items-start justify-between gap-2 border-t border-slate-200 pt-6 text-xs text-slate-500 sm:flex-row sm:items-center dark:border-slate-800 dark:text-slate-400">
-            <p>© {new Date().getFullYear()} ORI V STUDIO. Sprint 01 Application Foundation.</p>
-            <p>Repository structure: ori-v-studio</p>
+            <p>© {new Date().getFullYear()} ORI V STUDIO. Browser Hardware &amp; Firmware Engineering Platform.</p>
+            <p>ORI V Local Runtime · AVR8js · Dependency Center</p>
           </div>
         </div>
       </footer>

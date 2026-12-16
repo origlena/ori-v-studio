@@ -153,7 +153,7 @@ export function ClassroomView() {
             <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4 dark:border-slate-800">
               <span className="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
                 <GraduationCap className="h-4 w-4" />
-                Submission grading planned in Sprint 03
+                Portable .ori.json &amp; .hex lab workflow
               </span>
               <Link
                 href="/projects/new?template=sensor"

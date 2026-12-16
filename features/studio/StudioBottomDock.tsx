@@ -2,6 +2,7 @@
 
 import React, { useMemo } from 'react';
 import {
+  Activity,
   AlertCircle,
   Hammer,
   History,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useWorkspaceStore, type BottomPanelTab } from '@/stores/useWorkspaceStore';
 import { useCompilerStore } from '@/stores/useCompilerStore';
+import { useSimulationStore } from '@/stores/useSimulationStore';
 import { validateCircuit } from '@/features/hardware/circuit-validator';
 import { generateCircuitNetlist } from '@/features/hardware/netlist';
 import { ValidationPanel } from './ValidationPanel';
@@ -23,6 +25,8 @@ import { BuildHistory } from '@/features/compiler/components/BuildHistory';
 import { useBuildHistory } from '@/features/compiler/hooks/useBuildHistory';
 import { TerminalPanel } from '@/features/terminal/components/TerminalPanel';
 import { useTerminalStore } from '@/features/terminal/stores/useTerminalStore';
+import { SimulationDebuggerPanel } from '@/features/simulation/components/SimulationDebuggerPanel';
+import { getBoardSimulationCapability } from '@/features/simulation/engine/board-capabilities';
 
 export function StudioBottomDock() {
   const activeProject = useWorkspaceStore((state) => state.activeProject);
@@ -35,8 +39,13 @@ export function StudioBottomDock() {
   const activeBuild = useCompilerStore((state) => state.activeBuild);
   const inspectedBuild = useCompilerStore((state) => state.inspectedBuild);
   const buildHistory = useCompilerStore((state) => state.buildHistory);
+  const simStatus = useSimulationStore((state) => state.status);
   const terminalExecution = useTerminalStore((state) => state.activeExecution);
   const terminalCapabilities = useTerminalStore((state) => state.capabilities);
+
+  const simCapability = activeProject
+    ? getBoardSimulationCapability(activeProject.board)
+    : null;
 
   const currentBuild = inspectedBuild ?? activeBuild;
   const projectHistoryCount = useMemo(
@@ -77,6 +86,17 @@ export function StudioBottomDock() {
     meta: string;
     highlightError?: boolean;
   }[] = [
+    {
+      id: 'simulation',
+      label: 'Simulation & Serial',
+      icon: Activity,
+      meta: !simCapability?.supportsHexSimulation
+        ? 'compile-only'
+        : simStatus === 'idle'
+        ? 'avr8js'
+        : simStatus,
+      highlightError: simStatus === 'error',
+    },
     {
       id: 'build',
       label: 'Build Output',
@@ -185,6 +205,7 @@ export function StudioBottomDock() {
 
       {/* Active Dock Content */}
       <div className="min-h-0 flex-1 overflow-hidden">
+        {bottomPanelTab === 'simulation' && <SimulationDebuggerPanel />}
         {bottomPanelTab === 'build' && <BuildOutputPanel />}
         {bottomPanelTab === 'diagnostics' && <DiagnosticList />}
         {bottomPanelTab === 'history' && <BuildHistory />}

@@ -72,6 +72,7 @@ interface CompilerState {
     }
   ) => Promise<BuildJobRecord | null>;
   cancelActiveBuild: (isDemoMode: boolean) => Promise<void>;
+  recordCompletedBuild: (build: BuildJobRecord, isDemoMode: boolean) => Promise<void>;
   inspectBuildRecord: (build: BuildJobRecord | null) => void;
   clearDiagnostics: () => void;
   requestEditorJump: (diagnostic: CompilerDiagnostic) => void;
@@ -463,6 +464,23 @@ export const useCompilerStore = create<CompilerState>((set, get) => ({
         streamConnected: false,
       });
     }
+  },
+
+  recordCompletedBuild: async (build, isDemoMode) => {
+    stopActiveMonitors();
+    set((state) => ({
+      activeBuild: build,
+      inspectedBuild: build,
+      pollingBuildId: null,
+      streamConnected: false,
+      errorBanner: build.lifecycleState === 'COMPLETED' ? null : build.failureReason ?? null,
+      errorCode: build.lifecycleState === 'COMPLETED' ? null : build.failureCode ?? null,
+      buildHistory: [
+        build,
+        ...state.buildHistory.filter((b) => b.buildId !== build.buildId),
+      ].slice(0, 30),
+    }));
+    await persistCompletedBuildHistory(build, isDemoMode);
   },
 
   inspectBuildRecord: (build) => set({ inspectedBuild: build }),

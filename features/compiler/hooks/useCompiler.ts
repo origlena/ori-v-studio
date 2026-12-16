@@ -4,6 +4,8 @@ import { useCallback, useEffect } from 'react';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useCompilerStore } from '@/stores/useCompilerStore';
+import { useLocalRuntimeStore } from '@/stores/useLocalRuntimeStore';
+import { useSimulationStore } from '@/stores/useSimulationStore';
 import {
   getSupportedBoardToolchain,
   isTerminalLifecycleState,
@@ -19,6 +21,11 @@ export function useCompiler() {
   const setBottomPanelTab = useWorkspaceStore((state) => state.setBottomPanelTab);
   const selectFileByName = useWorkspaceStore((state) => state.selectFileByName);
   const storageMode = useProjectsStore((state) => state.storageMode);
+
+  const localRuntimeState = useLocalRuntimeStore((state) => state.connectionState);
+  const localDetection = useLocalRuntimeStore((state) => state.detection);
+  const compileProjectLocally = useLocalRuntimeStore((state) => state.compileProjectLocally);
+  const initLocalRuntimeFromDevice = useLocalRuntimeStore((state) => state.initFromDevice);
 
   const environment = useCompilerStore((state) => state.environment);
   const environmentLoading = useCompilerStore((state) => state.environmentLoading);
@@ -44,12 +51,18 @@ export function useCompiler() {
   const toggleBuildFlag = useCompilerStore((state) => state.toggleBuildFlag);
   const setVerbose = useCompilerStore((state) => state.setVerbose);
   const startBuild = useCompilerStore((state) => state.startBuild);
+  const recordCompletedBuild = useCompilerStore((state) => state.recordCompletedBuild);
   const cancelActiveBuild = useCompilerStore((state) => state.cancelActiveBuild);
   const inspectBuildRecord = useCompilerStore((state) => state.inspectBuildRecord);
   const clearDiagnostics = useCompilerStore((state) => state.clearDiagnostics);
   const requestEditorJump = useCompilerStore((state) => state.requestEditorJump);
 
   const isDemoMode = storageMode !== 'firebase';
+  const localRuntimeConnected = localRuntimeState === 'connected';
+
+  useEffect(() => {
+    initLocalRuntimeFromDevice();
+  }, [initLocalRuntimeFromDevice]);
 
   useEffect(() => {
     if (!environment && !environmentLoading) {
@@ -95,48 +108,86 @@ export function useCompiler() {
         processorIdByBoard[targetBoard] ??
         targetToolchain?.defaultProcessorId;
 
+      const payload = {
+        projectId: activeProject.id,
+        board: targetBoard,
+        processorId: targetProcessor,
+        clockFrequency:
+          clockFrequencyByBoard[targetBoard] ?? targetToolchain?.defaultClockFrequency,
+        flashSize: flashSizeByBoard[targetBoard] ?? targetToolchain?.defaultFlashSize,
+        flashMode: targetToolchain?.flashModeOptions
+          ? ((flashModeByBoard[targetBoard] ?? targetToolchain.defaultFlashMode) as
+              | 'qio'
+              | 'dio'
+              | undefined)
+          : undefined,
+        buildFlags,
+        mainFile: activeProject.mainFile || activeProject.files[0]?.name,
+        files: activeProject.files.map((f) => ({
+          path: f.name,
+          content: f.content,
+        })),
+        libraries: activeProject.libraries ?? [],
+        optimization: overrides?.optimization ?? optimization,
+        verbose,
+      };
+
       setBottomPanelTab('build');
 
-      return startBuild(
-        {
-          projectId: activeProject.id,
-          board: targetBoard,
-          processorId: targetProcessor,
-          clockFrequency:
-            clockFrequencyByBoard[targetBoard] ?? targetToolchain?.defaultClockFrequency,
-          flashSize: flashSizeByBoard[targetBoard] ?? targetToolchain?.defaultFlashSize,
-          flashMode: targetToolchain?.flashModeOptions
-            ? ((flashModeByBoard[targetBoard] ?? targetToolchain.defaultFlashMode) as
-                | 'qio'
-                | 'dio'
-                | undefined)
-            : undefined,
-          buildFlags,
-          mainFile: activeProject.mainFile || activeProject.files[0]?.name,
-          files: activeProject.files.map((f) => ({
-            path: f.name,
-            content: f.content,
-          })),
-          libraries: activeProject.libraries ?? [],
-          optimization: overrides?.optimization ?? optimization,
-          verbose,
-        },
-        {
-          isDemoMode,
-          onLogLine: (level, message) => {
-            appendConsole({ level, source: 'compiler', message });
-          },
-          onComplete: (completed: BuildJobRecord) => {
-            if (
-              (completed.lifecycleState === 'FAILED' ||
-                completed.lifecycleState === 'RESOURCE_LIMIT_EXCEEDED') &&
-              completed.diagnostics.length > 0
-            ) {
+      if (localRuntimeConnected) {
+        appendConsole({
+          level: 'system',
+          source: 'compiler',
+          message: `Compiling locally via paired ORI V Local Runtime for ${targetBoard}...`,
+        });
+        try {
+          const { build, primaryHexText } = await compileProjectLocally(payload);
+          await recordCompletedBuild(build, isDemoMode);
+          if (build.lifecycleState === 'COMPLETED') {
+            if (primaryHexText) {
+              useSimulationStore
+                .getState()
+                .loadCompiledHex(primaryHexText, `${build.fqbn} (${build.buildId})`);
+            }
+            appendConsole({
+              level: 'info',
+              source: 'compiler',
+              message: `Local compilation succeeded in ${(build.durationMs / 1000).toFixed(2)}s (${build.fqbn}).${
+                primaryHexText ? ' HEX image loaded into AVR Simulator.' : ''
+              }`,
+            });
+          } else {
+            appendConsole({
+              level: 'error',
+              source: 'compiler',
+              message: build.failureReason || 'Local compilation failed.',
+            });
+            if (build.diagnostics.length > 0) {
               setBottomPanelTab('diagnostics');
             }
-          },
+          }
+          return build;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Local Runtime compilation error.';
+          appendConsole({ level: 'error', source: 'compiler', message: msg });
         }
-      );
+      }
+
+      return startBuild(payload, {
+        isDemoMode,
+        onLogLine: (level, message) => {
+          appendConsole({ level, source: 'compiler', message });
+        },
+        onComplete: (completed: BuildJobRecord) => {
+          if (
+            (completed.lifecycleState === 'FAILED' ||
+              completed.lifecycleState === 'RESOURCE_LIMIT_EXCEEDED') &&
+            completed.diagnostics.length > 0
+          ) {
+            setBottomPanelTab('diagnostics');
+          }
+        },
+      });
     },
     [
       activeProject,
@@ -148,6 +199,9 @@ export function useCompiler() {
       optimization,
       verbose,
       isDemoMode,
+      localRuntimeConnected,
+      compileProjectLocally,
+      recordCompletedBuild,
       startBuild,
       appendConsole,
       setBottomPanelTab,
@@ -194,6 +248,8 @@ export function useCompiler() {
   return {
     environment,
     environmentLoading,
+    localRuntimeConnected,
+    localDetection,
     activeBuild,
     inspectedBuild,
     isBuilding,

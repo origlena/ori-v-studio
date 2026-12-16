@@ -728,14 +728,14 @@ export function detectMissingLibraries(
  * allowlist (`firestore.rules` line 109) without modifying or deploying production rules.
  */
 export function mapBoardForFirestorePersistence(board: TargetBoard): TargetBoard {
-  if (board === TargetBoard.ARDUINO_MEGA) {
+  if (board === TargetBoard.ARDUINO_MEGA || board === TargetBoard.ESP8266_NODEMCU) {
     return TargetBoard.CUSTOM_GENERIC;
   }
   return board;
 }
 
 /**
- * Restores the canonical TargetBoard (including ARDUINO_MEGA) from persisted Firestore metadata.
+ * Restores the canonical TargetBoard (including ARDUINO_MEGA & ESP8266_NODEMCU) from persisted Firestore metadata.
  */
 export function restoreBoardFromFirestoreRecord(
   boardId: string,
@@ -748,6 +748,14 @@ export function restoreBoardFromFirestoreRecord(
     processorId === 'atmega2560'
   ) {
     return TargetBoard.ARDUINO_MEGA;
+  }
+  if (
+    boardId === TargetBoard.ESP8266_NODEMCU ||
+    fqbn?.startsWith('esp8266:') ||
+    processorId === 'nodemcuv2' ||
+    processorId === 'esp8266'
+  ) {
+    return TargetBoard.ESP8266_NODEMCU;
   }
   if (Object.values(TargetBoard).includes(boardId as TargetBoard)) {
     return boardId as TargetBoard;

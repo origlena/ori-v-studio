@@ -6,7 +6,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: 'ORI V STUDIO',
     short_name: 'ORI V',
     description:
-      'Build. Code. Connect. Simulate. Browser-based Electronics, Robotics, and IoT development platform.',
+      'Design. Code. Simulate. Build. Browser-based Electronics, Robotics, and IoT engineering platform.',
     start_url: '/',
     scope: '/',
     display: 'standalone',

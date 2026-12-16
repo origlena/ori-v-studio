@@ -2,9 +2,11 @@ import { TargetBoard } from '@/types';
 import type { HardwareBoardDefinition, PinDefinition } from './board-metadata';
 import {
   ALL_HARDWARE_DEFINITIONS,
+  ARDUINO_MEGA_2560_BOARD,
   ARDUINO_NANO_V3_BOARD,
   ARDUINO_UNO_R3_BOARD,
   ESP32_DEVKIT_V1_BOARD,
+  ESP8266_NODEMCU_BOARD,
   RASPBERRY_PI_PICO_BOARD,
 } from './pin-mapping';
 
@@ -28,8 +30,10 @@ for (const def of ALL_HARDWARE_DEFINITIONS) {
 
 export const SELECTABLE_BOARDS: HardwareBoardDefinition[] = [
   ARDUINO_UNO_R3_BOARD,
-  ESP32_DEVKIT_V1_BOARD,
+  ARDUINO_MEGA_2560_BOARD,
   ARDUINO_NANO_V3_BOARD,
+  ESP32_DEVKIT_V1_BOARD,
+  ESP8266_NODEMCU_BOARD,
   RASPBERRY_PI_PICO_BOARD,
 ];
 

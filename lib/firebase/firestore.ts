@@ -291,7 +291,9 @@ export async function firestoreSaveBuildRecord(build: BuildJobRecord): Promise<v
     const cleanArtifacts = JSON.parse(JSON.stringify(build.artifacts.slice(0, 6)));
     const cleanLibraries = JSON.parse(JSON.stringify((build.libraries ?? []).slice(0, 20)));
     const persistedBoardId =
-      build.board === TargetBoard.ARDUINO_MEGA ? TargetBoard.CUSTOM_GENERIC : build.board;
+      build.board === TargetBoard.ARDUINO_MEGA || build.board === TargetBoard.ESP8266_NODEMCU
+        ? TargetBoard.CUSTOM_GENERIC
+        : build.board;
 
     await setDoc(doc(services.db, FIRESTORE_COLLECTIONS.BUILDS, build.buildId), {
       buildId: build.buildId,

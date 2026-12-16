@@ -35,6 +35,7 @@ import { generateCircuitNetlist } from '@/features/hardware/netlist';
 
 export type MobileStudioTab = 'circuit' | 'code' | 'components' | 'inspect' | 'console';
 export type BottomPanelTab =
+  | 'simulation'
   | 'build'
   | 'diagnostics'
   | 'history'
@@ -106,6 +107,7 @@ interface WorkspaceState {
     patch: Partial<NonNullable<CircuitComponentNode['properties']>>
   ) => void;
   switchPrimaryBoard: (targetBoard: TargetBoard) => void;
+  renameActiveProject: (name: string) => void;
   undo: () => void;
   redo: () => void;
   setLeftSidebarWidth: (width: number) => void;
@@ -212,7 +214,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         createEntry(
           report.errorCount > 0 ? 'error' : report.warningCount > 0 ? 'warning' : 'info',
           'shell',
-          `Hardware Designer, Deterministic Electrical Validator & AVR Firmware Compiler ready: ${report.errorCount} error(s), ${report.warningCount} warning(s), ${report.infoCount} note(s). Live runtime simulation is scheduled for Sprint 04.`
+          `Hardware Designer, Electrical DRC Validator, Firmware Compiler & AVR Simulator ready: ${report.errorCount} error(s), ${report.warningCount} warning(s), ${report.infoCount} note(s).`
         ),
         createEntry(
           isDemoMode ? 'warning' : 'info',
@@ -997,6 +999,19 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       };
     }),
 
+  renameActiveProject: (name) =>
+    set((state) => {
+      const trimmed = name.trim();
+      if (!state.activeProject || !trimmed) return state;
+      return {
+        activeProject: {
+          ...state.activeProject,
+          name: trimmed,
+        },
+        saveStatus: SaveStatus.UNSAVED,
+      };
+    }),
+
   undo: () =>
     set((state) => {
       if (!state.activeProject || state.undoStack.length === 0) return state;
@@ -1079,7 +1094,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         createEntry(
           report.errorCount > 0 ? 'error' : report.warningCount > 0 ? 'warning' : 'info',
           'shell',
-          `Electrical check for "${activeFile?.name ?? 'main.cpp'}": ${report.errorCount} error(s), ${report.warningCount} warning(s), ${netlist.nets.length} net(s) verified. Use Build to compile real firmware; live runtime simulation is scheduled for Sprint 04.`
+          `Electrical check for "${activeFile?.name ?? 'main.cpp'}": ${report.errorCount} error(s), ${report.warningCount} warning(s), ${netlist.nets.length} net(s) verified. Use Simulate to run AVR firmware or Build to compile.`
         ),
       ],
     }));

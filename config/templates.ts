@@ -45,6 +45,28 @@ export const HARDWARE_COMPONENT_CATALOG: HardwareComponentSpec[] = [
     datasheetSummary: '32 KB Flash · 2 KB SRAM · 16 MHz · 45 × 18 mm classic Nano V3 pinout',
   },
   {
+    id: 'mcu-arduino-mega',
+    name: 'Arduino Mega 2560 Rev3',
+    shortName: 'Mega 2560',
+    category: 'Microcontrollers',
+    voltage: '5V Logic (7-12V VIN)',
+    interfaceType: '4× UART / SPI / I2C',
+    pins: ['5V', '3V3', 'GND_1', 'D2', 'D3', 'D9', 'D13', 'A0', 'SDA', 'SCL'],
+    description: 'High-I/O ATmega2560 board with 54 digital pins, 16 analog inputs, and 4 hardware UARTs.',
+    datasheetSummary: '256 KB Flash · 8 KB SRAM · 4 KB EEPROM · 16 MHz clock',
+  },
+  {
+    id: 'mcu-esp8266-nodemcu',
+    name: 'ESP8266 NodeMCU v1.0',
+    shortName: 'NodeMCU',
+    category: 'Microcontrollers',
+    voltage: '3.3V Logic (5V USB)',
+    interfaceType: 'Wi-Fi / I2C / SPI / UART',
+    pins: ['3V3_1', 'GND_1', 'D0', 'D1', 'D2', 'D4', 'D5', 'D6', 'D7', 'D8', 'A0'],
+    description: 'Wi-Fi enabled ESP-12E microcontroller development board with onboard USB-UART bridge.',
+    datasheetSummary: '4 MB Flash · 80 KB RAM · 80/160 MHz Tensilica L106 · Wi-Fi 802.11 b/g/n',
+  },
+  {
     id: 'mcu-rp2040-pico',
     name: 'Raspberry Pi Pico',
     shortName: 'RP2040',
@@ -111,6 +133,17 @@ export const HARDWARE_COMPONENT_CATALOG: HardwareComponentSpec[] = [
     datasheetSummary: '1.8 kg·cm torque · 0.1 s / 60° · 500–2400 µs pulse width',
   },
   {
+    id: 'actuator-buzzer',
+    name: 'Piezo Buzzer (5V Passive)',
+    shortName: 'Buzzer',
+    category: 'Actuators',
+    voltage: '3V - 5V Square Wave',
+    interfaceType: 'Digital / Tone PWM',
+    pins: ['SIG', 'GND'],
+    description: 'Piezoelectric audio transducer responding to frequency modulation and tone() output.',
+    datasheetSummary: '2 kHz resonant frequency · 85 dB SPL · Real-time pulse frequency detection',
+  },
+  {
     id: 'display-ssd1306',
     name: 'SSD1306 0.96" OLED Display',
     shortName: 'OLED 128x64',
@@ -122,6 +155,17 @@ export const HARDWARE_COMPONENT_CATALOG: HardwareComponentSpec[] = [
     datasheetSummary: '128×64 pixels · Self-emissive · 400 kHz Fast-Mode I2C',
   },
   {
+    id: 'display-lcd1602',
+    name: '16×2 Character LCD (I2C)',
+    shortName: 'LCD 1602',
+    category: 'Displays',
+    voltage: '5V DC',
+    interfaceType: 'I2C (0x27)',
+    pins: ['GND', 'VCC', 'SDA', 'SCL'],
+    description: 'Two-row 16-character alphanumeric LCD module with PCF8574 I2C backpack.',
+    datasheetSummary: '16×2 characters · HD44780 controller · I2C address 0x27',
+  },
+  {
     id: 'passive-led-5mm',
     name: '5mm Indicator LED',
     shortName: 'LED 5mm',
@@ -131,6 +175,17 @@ export const HARDWARE_COMPONENT_CATALOG: HardwareComponentSpec[] = [
     pins: ['ANODE', 'CATHODE'],
     description: 'Standard 5mm through-hole indicator diode. Always wire in series with a current-limiting resistor (220Ω–330Ω).',
     datasheetSummary: '2.0V Vf · 20 mA max continuous · Flat side marks Cathode (-)',
+  },
+  {
+    id: 'passive-rgb-led',
+    name: '5mm Common-Cathode RGB LED',
+    shortName: 'RGB LED',
+    category: 'Power & Passives',
+    voltage: '2.0V–3.2V Vf per Channel',
+    interfaceType: '3× Digital / PWM Channels',
+    pins: ['R', 'CATHODE', 'G', 'B'],
+    description: 'Tri-color indicator LED mixing red, green, and blue channels proportionally to GPIO PWM duty.',
+    datasheetSummary: 'Common cathode · R/G/B separate anodes · Series resistors recommended',
   },
   {
     id: 'passive-resistor-220',
@@ -155,6 +210,17 @@ export const HARDWARE_COMPONENT_CATALOG: HardwareComponentSpec[] = [
     datasheetSummary: 'SPST-NO · 1A-1B & 2A-2B internally bridged · Use INPUT_PULLUP or external pull-down',
   },
   {
+    id: 'passive-potentiometer',
+    name: '10kΩ Rotary Potentiometer',
+    shortName: '10kΩ Pot',
+    category: 'Power & Passives',
+    voltage: '0V–5V Analog Divider',
+    interfaceType: 'Analog Wiper Output',
+    pins: ['VCC', 'SIG', 'GND'],
+    description: 'Interactive linear potentiometer outputting variable wiper voltage to MCU ADC channels.',
+    datasheetSummary: '10 kΩ ±10% · Linear taper · Interactive simulation slider control',
+  },
+  {
     id: 'passive-breadboard',
     name: 'Half-Size Solderless Breadboard',
     shortName: 'BB-400',
@@ -174,7 +240,7 @@ export const HARDWARE_COMPONENT_CATALOG: HardwareComponentSpec[] = [
     interfaceType: 'TCP / MQTT 3.1.1',
     pins: ['TX', 'RX', 'NET'],
     description: 'Logical broker endpoint representation for publishing structured JSON sensor payloads.',
-    datasheetSummary: 'QoS 0 / 1 topic routing · TLS endpoint ready (Sprint 03)',
+    datasheetSummary: 'QoS 0 / 1 topic routing · TLS endpoint ready',
   },
 ];
 
@@ -223,7 +289,7 @@ void loop() {
     language: 'cpp',
     tags: ['Arduino', 'ATmega328P', 'Starter'],
     starterCode: `// ORI V STUDIO — Arduino Uno Starter Sketch
-// Hardware Designer & Deterministic Electrical Validation Active (Sprint 02)
+// Hardware Designer & Real AVR Simulation Engine Active
 
 const int STATUS_LED_PIN = 13;
 const unsigned long INTERVAL_MS = 500;

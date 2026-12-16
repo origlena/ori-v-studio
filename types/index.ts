@@ -3,6 +3,7 @@ export enum TargetBoard {
   ARDUINO_NANO = 'arduino-nano',
   ARDUINO_MEGA = 'arduino-mega',
   ESP32_DEVKIT = 'esp32-devkit',
+  ESP8266_NODEMCU = 'esp8266-nodemcu',
   RASPBERRY_PI_PICO = 'rp2040-pico',
   STM32_NUCLEO = 'stm32-nucleo',
   CUSTOM_GENERIC = 'custom-generic',
@@ -57,6 +58,11 @@ export interface CircuitComponentNode {
     boardVariantId?: string;
     resistanceOhms?: number;
     ledColor?: 'red' | 'green' | 'blue' | 'amber';
+    potentiometerRatio?: number;
+    distanceCm?: number;
+    temperatureC?: number;
+    humidityPct?: number;
+    pressed?: boolean;
   };
 }
 

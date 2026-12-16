@@ -1,0 +1,13 @@
+{
+  "name": "ori-v-local-runtime",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ORI V STUDIO local loopback companion daemon for user-managed firmware toolchains",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

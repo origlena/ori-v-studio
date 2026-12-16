@@ -1,9 +1,11 @@
 'use client';
 
+import Link from 'next/link';
 import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  Link2,
   Loader2,
   XCircle,
 } from 'lucide-react';
@@ -13,7 +15,8 @@ import { formatLifecycleStageLabel } from '../types/compiler.types';
 
 export function CompilerStatus() {
   const setBottomPanelTab = useWorkspaceStore((state) => state.setBottomPanelTab);
-  const { activeBuild, inspectedBuild, boardAvailability, isBuilding } = useCompiler();
+  const { activeBuild, inspectedBuild, boardAvailability, isBuilding, localRuntimeConnected } =
+    useCompiler();
 
   const current = activeBuild ?? inspectedBuild;
 
@@ -99,6 +102,19 @@ export function CompilerStatus() {
     }
   }
 
+  if (localRuntimeConnected) {
+    return (
+      <Link
+        href="/dashboard/dependencies"
+        data-testid="compiler-status-badge"
+        className="hidden xl:inline-flex h-8 items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300 whitespace-nowrap"
+      >
+        <Link2 className="h-3.5 w-3.5" />
+        <span>Local Runtime Paired</span>
+      </Link>
+    );
+  }
+
   if (boardAvailability && (!boardAvailability.installed || !boardAvailability.isolationReady)) {
     return (
       <button
@@ -110,7 +126,7 @@ export function CompilerStatus() {
         <AlertTriangle className="h-3.5 w-3.5" />
         <span>
           {!boardAvailability.isolationReady
-            ? 'Worker Isolation Required'
+            ? 'Local Runtime Recommended'
             : `${boardAvailability.platformId} Pending`}
         </span>
       </button>

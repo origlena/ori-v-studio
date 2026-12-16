@@ -221,6 +221,72 @@ export const BoardSilkscreen = React.memo(function BoardSilkscreen({
     );
   }
 
+  if (definition.id === 'arduino-mega-2560') {
+    return (
+      <g className="pointer-events-none select-none" fontFamily="var(--font-mono), monospace">
+        {definition.pins
+          .filter((p) => p.headerGroup !== 'right')
+          .map((pin) => {
+            const x = mmToPx(pin.physicalPosition.x);
+            const isTop = pin.physicalPosition.y < 20;
+            const y = isTop ? mmToPx(pin.physicalPosition.y) + 15 : mmToPx(pin.physicalPosition.y) - 14;
+            return (
+              <text
+                key={`silk-${pin.id}`}
+                x={x}
+                y={y}
+                fill="#E2F4F8"
+                fontSize="5.4"
+                fontWeight="600"
+                textAnchor="middle"
+                transform={`rotate(-90 ${x} ${y})`}
+              >
+                {pin.label}
+              </text>
+            );
+          })}
+        <text x={mmToPx(21)} y={mmToPx(17.5)} fill="#FFFFFF" fontSize="11.5" fontWeight="800" letterSpacing="1">
+          MEGA 2560
+        </text>
+        <text x={mmToPx(21)} y={mmToPx(21)} fill="#BAE6FD" fontSize="6" fontWeight="700">
+          ARDUINO REV3 · 5V
+        </text>
+      </g>
+    );
+  }
+
+  if (definition.id === 'esp8266-nodemcu') {
+    return (
+      <g className="pointer-events-none select-none" fontFamily="var(--font-mono), monospace">
+        {definition.pins.map((pin) => {
+          const x = mmToPx(pin.physicalPosition.x);
+          const isTop = pin.headerGroup === 'row-top';
+          const y = isTop ? mmToPx(pin.physicalPosition.y) + 11.5 : mmToPx(pin.physicalPosition.y) - 8.5;
+          return (
+            <text
+              key={`silk-${pin.id}`}
+              x={x}
+              y={y}
+              fill={pin.type === 'power' ? '#FCA5A5' : '#E2E8F0'}
+              fontSize="4.8"
+              fontWeight="600"
+              textAnchor="middle"
+              transform={`rotate(-90 ${x} ${y})`}
+            >
+              {pin.label}
+            </text>
+          );
+        })}
+        <text x={mmToPx(34)} y={mmToPx(11.5)} fill="#E2E8F0" fontSize="6.2" fontWeight="700">
+          NODEMCU
+        </text>
+        <text x={mmToPx(34)} y={mmToPx(14.5)} fill="#94A3B8" fontSize="4.8">
+          ESP8266 · 3.3V
+        </text>
+      </g>
+    );
+  }
+
   if (definition.kind === 'breadboard') {
     const colNumbers = [1, 5, 10, 15, 20, 25, 30];
     return (

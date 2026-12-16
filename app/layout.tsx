@@ -10,9 +10,9 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: 'ORI V STUDIO — Build. Code. Connect. Simulate.',
+  title: 'ORI V STUDIO — Design. Code. Simulate. Build.',
   description:
-    'A professional browser-based Electronics, Robotics, and IoT development platform for designing circuits, programming microcontrollers, and sharing hardware projects.',
+    'Browser-based Electronics, Robotics, and IoT engineering studio with real AVR instruction simulation, Dependency Center, and user-managed Local Runtime compilation.',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
@@ -23,16 +23,16 @@ export const metadata: Metadata = {
     apple: '/apple-touch-icon.png',
   },
   openGraph: {
-    title: 'ORI V STUDIO — Build. Code. Connect. Simulate.',
+    title: 'ORI V STUDIO — Design. Code. Simulate. Build.',
     description:
-      'Browser-based Electronics, Robotics, and IoT development platform.',
+      'Design hardware schematics, compile firmware locally or in cloud sandboxes, and run real AVR microcontroller simulations in the browser.',
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'ORI V STUDIO',
+    title: 'ORI V STUDIO — Design. Code. Simulate. Build.',
     description:
-      'Build. Code. Connect. Simulate. Electronics, Robotics, and IoT platform.',
+      'Electronics, Robotics, and IoT hardware design, compilation, and AVR simulation IDE.',
   },
 };
 

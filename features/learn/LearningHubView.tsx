@@ -110,7 +110,7 @@ export function LearningHubView() {
       <div className="rounded-lg border border-slate-200 bg-white p-5 text-xs text-slate-600 dark:border-slate-800 dark:bg-[#0D1526] dark:text-slate-400 flex items-center gap-3">
         <BookOpen className="h-4 w-4 shrink-0 text-blue-600 dark:text-cyan-400" />
         <span>
-          Interactive step-by-step hardware verification checks will connect to the circuit simulation engine in Sprint 02.
+          Every lab template connects directly to ORI V STUDIO&apos;s deterministic electrical DRC validator and instruction-level AVR simulator.
         </span>
       </div>
     </div>

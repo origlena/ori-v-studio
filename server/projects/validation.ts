@@ -314,7 +314,7 @@ export function inferProjectMetadataDefaults(
   }
 
   let framework: ProjectFramework = 'arduino';
-  if (board === TargetBoard.ESP32_DEVKIT) {
+  if (board === TargetBoard.ESP32_DEVKIT || board === TargetBoard.ESP8266_NODEMCU) {
     framework = templateLanguage === 'python' ? 'micropython' : 'arduino';
   } else if (board === TargetBoard.RASPBERRY_PI_PICO) {
     framework = templateLanguage === 'python' ? 'micropython' : 'pico-sdk';

@@ -42,13 +42,15 @@ import { PROJECT_TEMPLATES } from '@/config/templates';
 import { updateProjectSchema } from '@/lib/validation';
 import { serializeProjectForExport } from '@/lib/workspace-logic';
 
-test('all four target hardware boards exist with accurate dimensions, logic voltage, and unique pin IDs', () => {
-  assert.equal(SELECTABLE_BOARDS.length, 4);
+test('all six target hardware boards exist with accurate dimensions, logic voltage, and unique pin IDs', () => {
+  assert.equal(SELECTABLE_BOARDS.length, 6);
   const targets = SELECTABLE_BOARDS.map((b) => b.targetBoard);
   assert.deepEqual(targets, [
     TargetBoard.ARDUINO_UNO,
-    TargetBoard.ESP32_DEVKIT,
+    TargetBoard.ARDUINO_MEGA,
     TargetBoard.ARDUINO_NANO,
+    TargetBoard.ESP32_DEVKIT,
+    TargetBoard.ESP8266_NODEMCU,
     TargetBoard.RASPBERRY_PI_PICO,
   ]);
 
@@ -56,6 +58,12 @@ test('all four target hardware boards exist with accurate dimensions, logic volt
   assert.equal(ESP32_DEVKIT_V1_BOARD.logicVoltage, 3.3);
   assert.equal(ARDUINO_NANO_V3_BOARD.logicVoltage, 5);
   assert.equal(RASPBERRY_PI_PICO_BOARD.logicVoltage, 3.3);
+  assert.ok(getBoardDefinitionByTargetBoard(TargetBoard.ARDUINO_MEGA)?.logicVoltage === 5);
+  assert.ok(getBoardDefinitionByTargetBoard(TargetBoard.ESP8266_NODEMCU)?.logicVoltage === 3.3);
+  assert.ok(getHardwareDefinitionByComponentId('passive-potentiometer'));
+  assert.ok(getHardwareDefinitionByComponentId('passive-rgb-led'));
+  assert.ok(getHardwareDefinitionByComponentId('actuator-buzzer'));
+  assert.ok(getHardwareDefinitionByComponentId('display-lcd1602'));
 
   for (const board of SELECTABLE_BOARDS) {
     assert.ok(board.dimensions.width > 15 && board.dimensions.height > 15);

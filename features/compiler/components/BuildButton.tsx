@@ -4,9 +4,11 @@ import { AlertTriangle, Hammer, Loader2, Square } from 'lucide-react';
 import { useCompiler } from '../hooks/useCompiler';
 
 export function BuildButton() {
-  const { isBuilding, boardAvailability, triggerBuild, cancelBuild } = useCompiler();
+  const { isBuilding, boardAvailability, localRuntimeConnected, triggerBuild, cancelBuild } =
+    useCompiler();
 
   const unavailable =
+    !localRuntimeConnected &&
     boardAvailability !== null &&
     (!boardAvailability.installed || !boardAvailability.isolationReady);
 
@@ -41,11 +43,13 @@ export function BuildButton() {
       data-testid="build-firmware-button"
       onClick={() => void triggerBuild()}
       title={
-        unavailable
-          ? !boardAvailability.isolationReady
-            ? 'Compiler isolation sandbox is not configured in this environment. Click to inspect diagnostic.'
-            : `${boardAvailability.displayName} toolchain is not installed in this environment. Click to inspect availability diagnostic.`
-          : 'Compile firmware in isolated toolchain worker'
+        localRuntimeConnected
+          ? 'Compile firmware locally via paired ORI V Local Runtime'
+          : unavailable
+          ? !boardAvailability?.isolationReady
+            ? 'Server compiler sandbox disabled — click to inspect or pair ORI V Local Runtime in Dependency Center.'
+            : `${boardAvailability?.displayName} toolchain is not installed in this environment.`
+          : 'Compile firmware'
       }
       className={`inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
         unavailable
@@ -58,7 +62,7 @@ export function BuildButton() {
       ) : (
         <Hammer className="h-3.5 w-3.5 shrink-0" />
       )}
-      <span>Build</span>
+      <span>{localRuntimeConnected ? 'Local Build' : 'Build'}</span>
     </button>
   );
 }

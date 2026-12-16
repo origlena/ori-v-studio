@@ -21,6 +21,7 @@ import {
 } from '@/features/hardware/board-interactions';
 import { HardwareRenderer } from './HardwareRenderer';
 import type { PinVisualStatus } from './PinRenderer';
+import type { SimulationNodeVisual } from '@/features/simulation/types/simulation.types';
 
 export interface MarqueeRect {
   x: number;
@@ -45,6 +46,7 @@ interface BoardSceneProps {
   showGrid: boolean;
   resolvedTheme: 'dark' | 'light';
   marqueeRect: MarqueeRect | null;
+  nodeVisuals?: Record<string, SimulationNodeVisual>;
   onSelectNode: (instanceId: string, additive: boolean) => void;
   onStartDragNode: (instanceId: string, e: React.PointerEvent<SVGGElement>) => void;
   onPinClick: (instanceId: string, pin: PinDefinition, e: React.MouseEvent | React.KeyboardEvent) => void;
@@ -68,6 +70,7 @@ export function BoardScene({
   showGrid,
   resolvedTheme,
   marqueeRect,
+  nodeVisuals,
   onSelectNode,
   onStartDragNode,
   onPinClick,
@@ -310,6 +313,7 @@ export function BoardScene({
                 key={node.instanceId}
                 node={node}
                 definition={def}
+                simVisual={nodeVisuals?.[node.instanceId]}
                 isSelected={selectedNodeSet.has(node.instanceId)}
                 hasValidationError={nodeErrorSet.has(node.instanceId)}
                 hasValidationWarning={nodeWarningSet.has(node.instanceId)}

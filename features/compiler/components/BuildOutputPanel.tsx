@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
   Check,
@@ -73,14 +74,23 @@ export function BuildOutputPanel() {
             {boardAvailability.statusMessage}
           </p>
         )}
-        <button
-          type="button"
-          onClick={() => void triggerBuild()}
-          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-500 cursor-pointer"
-        >
-          <Hammer className="h-3.5 w-3.5" />
-          <span>Run First Build</span>
-        </button>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => void triggerBuild()}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+          >
+            <Hammer className="h-3.5 w-3.5" />
+            <span>Run First Build</span>
+          </button>
+          <Link
+            href="/dashboard/dependencies"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#0D1526] dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <PackageCheck className="h-3.5 w-3.5" />
+            <span>Dependency Center</span>
+          </Link>
+        </div>
       </div>
     );
   }
@@ -221,17 +231,28 @@ export function BuildOutputPanel() {
                 : 'border-red-500/30 bg-red-500/10 text-red-800 dark:text-red-200'
             }`}
           >
-            <div className="flex items-center gap-1.5 font-semibold">
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                {build.failureCode === 'COMPILER_ISOLATION_UNAVAILABLE'
-                  ? 'Compiler Isolation Sandbox Required (Fail-Closed)'
-                  : build.failureCode === 'TOOLCHAIN_UNAVAILABLE'
-                  ? 'Target Toolchain Not Installed In This Environment'
-                  : build.lifecycleState === 'RESOURCE_LIMIT_EXCEEDED'
-                  ? 'Worker Resource Limit Exceeded'
-                  : 'Compilation Failed'}
+            <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+              <span className="inline-flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {build.failureCode === 'COMPILER_ISOLATION_UNAVAILABLE'
+                    ? 'Server Sandbox Unavailable — Use ORI V Local Runtime'
+                    : build.failureCode === 'TOOLCHAIN_UNAVAILABLE'
+                    ? 'Target Toolchain Not Installed In This Environment'
+                    : build.lifecycleState === 'RESOURCE_LIMIT_EXCEEDED'
+                    ? 'Worker Resource Limit Exceeded'
+                    : 'Compilation Failed'}
+                </span>
               </span>
+              {(build.failureCode === 'TOOLCHAIN_UNAVAILABLE' ||
+                build.failureCode === 'COMPILER_ISOLATION_UNAVAILABLE') && (
+                <Link
+                  href="/dashboard/dependencies"
+                  className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-white/70 px-2 py-0.5 text-[11px] font-medium text-amber-900 hover:bg-white dark:bg-slate-900 dark:text-amber-200"
+                >
+                  Open Dependency Center
+                </Link>
+              )}
             </div>
             <p className="mt-1 text-[11px] leading-relaxed">{build.failureReason}</p>
           </div>

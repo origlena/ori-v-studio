@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Info } from 'lucide-react';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import { useThemeStore } from '@/stores/useThemeStore';
+import { useSimulationStore } from '@/stores/useSimulationStore';
 import type { PinDefinition } from '@/features/hardware/board-metadata';
 import {
   buildPinLookupKey,
@@ -21,6 +22,7 @@ import { generateCircuitNetlist } from '@/features/hardware/netlist';
 import { BoardControls } from './BoardControls';
 import { BoardScene, type MarqueeRect } from './BoardScene';
 import { PinTooltip } from './PinTooltip';
+import { InteractiveComponentOverlay } from '@/features/simulation/components/InteractiveComponentOverlay';
 
 interface HoveredPinState {
   instanceId: string;
@@ -65,6 +67,9 @@ export function BoardCanvas() {
   const toggleGrid = useWorkspaceStore((state) => state.toggleGrid);
 
   const resolvedTheme = useThemeStore((state) => state.resolvedTheme);
+  const simSnapshot = useSimulationStore((state) => state.snapshot);
+  const simStatus = useSimulationStore((state) => state.status);
+  const syncCircuitToSim = useSimulationStore((state) => state.syncCircuit);
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const [hoveredPin, setHoveredPin] = useState<HoveredPinState | null>(null);
@@ -98,6 +103,12 @@ export function BoardCanvas() {
     [activeProject?.wires]
   );
   const board = activeProject?.board;
+
+  useEffect(() => {
+    if (simStatus === 'running' || simStatus === 'paused') {
+      syncCircuitToSim(nodes, wires);
+    }
+  }, [nodes, wires, simStatus, syncCircuitToSim]);
 
   const validationReport = useMemo(
     () => validateCircuit(nodes, wires, board ?? 'custom-generic'),
@@ -538,6 +549,7 @@ export function BoardCanvas() {
           showGrid={showGrid}
           resolvedTheme={resolvedTheme}
           marqueeRect={marquee}
+          nodeVisuals={simSnapshot?.nodeVisuals}
           onSelectNode={handleSelectNode}
           onStartDragNode={handleStartDragNode}
           onPinClick={handlePinClick}
@@ -556,9 +568,12 @@ export function BoardCanvas() {
             containerRect={tooltipData.containerRect}
           />
         )}
+
+        {/* Live Pushbutton / Potentiometer / Sensor Simulation Controls */}
+        <InteractiveComponentOverlay nodes={nodes} />
       </div>
 
-      {/* Honest Sprint 02 Engineering Status Strip */}
+      {/* Live Engineering & DRC Status Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white px-3 py-1.5 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-[#0B1221] dark:text-slate-400">
         <div className="flex min-w-0 items-center gap-2">
           <Info className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-cyan-400" />

@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  PackageCheck,
   Plus,
   Settings,
   X,
@@ -30,12 +31,16 @@ const ICONS: Record<NavItem['iconName'], React.ComponentType<{ className?: strin
   FolderKanban,
   Compass,
   Cpu,
+  PackageCheck,
   BookOpen,
   GraduationCap,
   Settings,
 };
 
 function getPageTitle(pathname: string): string {
+  if (pathname.startsWith('/dashboard/dependencies') || pathname.startsWith('/dependencies')) {
+    return 'Dependency & Toolchain Center';
+  }
   if (pathname.startsWith('/projects/new')) return 'New Project';
   if (pathname.startsWith('/projects')) return 'My Projects';
   if (pathname.startsWith('/explore')) return 'Explore Community';

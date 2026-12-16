@@ -80,7 +80,7 @@ export function computeNextNodePosition(
 export function serializeProjectForExport(project: ProjectRecord): string {
   const payload = {
     schemaVersion: '2.0',
-    exportedFrom: 'ORI V STUDIO (Sprint 02)',
+    exportedFrom: 'ORI V STUDIO',
     name: project.name,
     description: project.description,
     board: project.board,

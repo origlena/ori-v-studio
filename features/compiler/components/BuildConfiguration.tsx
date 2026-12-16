@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -11,6 +12,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { TargetBoard } from '@/types';
+import { BOARD_SHORT_LABELS } from '@/config/app';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import { useCompiler } from '../hooks/useCompiler';
 import {
@@ -25,6 +27,8 @@ const SELECTABLE_BOARDS = [
   TargetBoard.ARDUINO_NANO,
   TargetBoard.ARDUINO_MEGA,
   TargetBoard.ESP32_DEVKIT,
+  TargetBoard.ESP8266_NODEMCU,
+  TargetBoard.RASPBERRY_PI_PICO,
 ] as const;
 
 const OPTIMIZATION_OPTIONS: { value: OptimizationLevel; label: string; hint: string }[] = [
@@ -38,6 +42,7 @@ export function BuildConfiguration() {
   const switchPrimaryBoard = useWorkspaceStore((state) => state.switchPrimaryBoard);
   const {
     environment,
+    localRuntimeConnected,
     boardAvailability,
     boardToolchain,
     currentProcessorId,
@@ -81,7 +86,7 @@ export function BuildConfiguration() {
 
   const activeBoard = activeProject.board;
   const isAvailable = Boolean(
-    boardAvailability?.installed && boardAvailability?.isolationReady
+    localRuntimeConnected || (boardAvailability?.installed && boardAvailability?.isolationReady)
   );
   const shortBoardLabel =
     activeBoard === TargetBoard.ARDUINO_UNO
@@ -92,6 +97,10 @@ export function BuildConfiguration() {
       ? 'Mega 2560'
       : activeBoard === TargetBoard.ESP32_DEVKIT
       ? 'ESP32'
+      : activeBoard === TargetBoard.ESP8266_NODEMCU
+      ? 'ESP8266'
+      : activeBoard === TargetBoard.RASPBERRY_PI_PICO
+      ? 'RP2040'
       : activeBoard;
 
   const resolvedPreview = resolveBoardFqbn(activeBoard, currentProcessorId, {
@@ -162,17 +171,20 @@ export function BuildConfiguration() {
               className="h-8 w-full rounded border border-slate-300 bg-white px-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-[#080E1A] dark:text-slate-100"
             >
               {SELECTABLE_BOARDS.map((boardKey) => {
-                const info = SUPPORTED_BOARD_TOOLCHAINS[boardKey];
+                const info = (
+                  SUPPORTED_BOARD_TOOLCHAINS as Partial<Record<TargetBoard, { displayName: string }>>
+                )[boardKey];
                 const probe = environment?.boards.find((b) => b.board === boardKey);
-                const statusSuffix =
-                  probe && !probe.isolationReady
-                    ? ' (Isolation Disabled)'
-                    : probe && !probe.installed
-                    ? ' (Toolchain Not Installed)'
-                    : '';
+                const statusSuffix = localRuntimeConnected
+                  ? ' (Local Runtime)'
+                  : probe && !probe.isolationReady
+                  ? ' (Local Runtime Recommended)'
+                  : probe && !probe.installed
+                  ? ' (Local Runtime Required)'
+                  : '';
                 return (
                   <option key={boardKey} value={boardKey}>
-                    {info.displayName}
+                    {info?.displayName ?? BOARD_SHORT_LABELS[boardKey]}
                     {statusSuffix}
                   </option>
                 );
@@ -343,11 +355,38 @@ export function BuildConfiguration() {
             />
           </label>
 
+          {/* Local Runtime Companion Status */}
+          <div
+            className={`mt-3 rounded-md border p-2 text-[11px] ${
+              localRuntimeConnected
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-[#080E1A] dark:text-slate-300'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 font-semibold">
+              <span>
+                Local Runtime: {localRuntimeConnected ? 'Paired' : 'Not Connected'}
+              </span>
+              <Link
+                href="/dashboard/dependencies"
+                onClick={() => setOpen(false)}
+                className="text-blue-700 hover:underline dark:text-cyan-400"
+              >
+                {localRuntimeConnected ? 'Manage' : 'Configure →'}
+              </Link>
+            </div>
+            <p className="mt-0.5 opacity-90">
+              {localRuntimeConnected
+                ? 'Builds compile directly via your workstation Arduino CLI & Local Runtime.'
+                : 'Pair the loopback ORI V Local Runtime companion to compile Uno, Mega, Nano, ESP32, ESP8266 & RP2040 locally.'}
+            </p>
+          </div>
+
           {/* Isolation & Toolchain Availability Readout */}
-          {environment?.isolation && (
+          {environment?.isolation && !localRuntimeConnected && (
             <div
               data-testid="compiler-isolation-box"
-              className={`mt-3 rounded-md border p-2 text-[11px] ${
+              className={`mt-2 rounded-md border p-2 text-[11px] ${
                 environment.isolation.available
                   ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
                   : 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-300'
@@ -360,7 +399,7 @@ export function BuildConfiguration() {
                   <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
                 )}
                 <span>
-                  Isolation:{' '}
+                  Server Isolation:{' '}
                   {environment.isolation.available
                     ? environment.isolation.providerId
                     : 'Fail-Closed (Disabled)'}
