@@ -94,8 +94,12 @@ RUN if [ "$INSTALL_ESP32_CLASSIC" = "true" ]; then \
       /opt/oriv-toolchain/esptool-venv/bin/python3 -m esptool version; \
     fi
 
-# Remove temporary download archives to shrink final image
+# Remove temporary download archives and unused USB/mDNS/serial discovery binaries (not used by offline compile)
 RUN rm -rf /opt/oriv-toolchain/downloads/* \
+    /opt/oriv-toolchain/data/packages/builtin/tools/dfu-discovery \
+    /opt/oriv-toolchain/data/packages/builtin/tools/mdns-discovery \
+    /opt/oriv-toolchain/data/packages/builtin/tools/serial-discovery \
+    /opt/oriv-toolchain/data/packages/builtin/tools/serial-monitor \
     /usr/local/lib/node_modules/npm \
     /usr/local/lib/node_modules/corepack \
     /usr/local/bin/npm \

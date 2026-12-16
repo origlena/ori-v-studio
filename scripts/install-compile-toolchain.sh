@@ -68,4 +68,8 @@ if [ "${INSTALL_ESP32_CLASSIC}" = "true" ]; then
   "${ORIV_TOOLCHAIN_ROOT}/esptool-venv/bin/python3" -m esptool version
 fi
 
-rm -rf "${ORIV_TOOLCHAIN_ROOT}/downloads/"*
+rm -rf "${ORIV_TOOLCHAIN_ROOT}/downloads/"* \
+  "${ORIV_TOOLCHAIN_ROOT}/data/packages/builtin/tools/dfu-discovery" \
+  "${ORIV_TOOLCHAIN_ROOT}/data/packages/builtin/tools/mdns-discovery" \
+  "${ORIV_TOOLCHAIN_ROOT}/data/packages/builtin/tools/serial-discovery" \
+  "${ORIV_TOOLCHAIN_ROOT}/data/packages/builtin/tools/serial-monitor"
