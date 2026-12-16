@@ -1,0 +1,465 @@
+name: Ori V Studio — Phase 10 Release Gate, Live Infra, Container Scan & Rollback
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+      - 'feat/**'
+      - 'fix/**'
+  pull_request:
+    branches:
+      - main
+      - develop
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'Release action (verify-staging, deploy-production, or rollback-production)'
+        required: true
+        default: 'verify-staging'
+        type: choice
+        options:
+          - verify-staging
+          - deploy-production
+          - rollback-production
+      target_image_tag:
+        description: 'Immutable image tag to promote or roll back to (e.g. sha-48743f1)'
+        required: false
+        default: ''
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io
+  APP_IMAGE_NAME: ${{ github.repository }}/oriv-studio-app
+  WORKER_IMAGE_NAME: ${{ github.repository }}/oriv-compile-worker
+
+jobs:
+  provenance-and-config-gate:
+    name: Dependency Provenance & Deployment Config Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies cleanly from lockfile
+        run: npm ci
+
+      - name: Verify lockfile & run production dependency audit (fail on CRITICAL)
+        run: |
+          test -f package-lock.json
+          npm audit --omit=dev --audit-level=critical
+
+      - name: Validate strict multi-instance app & worker deployment templates
+        run: |
+          NODE_ENV=production \
+          ORIV_STRICT_CONFIG_VALIDATION=1 \
+          ORIV_DEPLOYMENT_TOPOLOGY=multi-instance \
+          ORIV_QUEUE_BACKEND=redis \
+          ORIV_REDIS_URL="rediss://:ci-check-token@redis.example.internal:6380/0" \
+          ORIV_COMPILER_ISOLATION_MODE=distributed-worker \
+          ORIV_ARTIFACT_STORAGE_MODE=cloud \
+          ORIV_ARTIFACT_CLOUD_PROVIDER=s3 \
+          ORIV_ARTIFACT_BUCKET=oriv-ci-validation-bucket \
+          ORIV_ARTIFACT_ACCESS_KEY_ID=ci-validation-key \
+          ORIV_ARTIFACT_SECRET_ACCESS_KEY=ci-validation-secret \
+          ORIV_METRICS_TOKEN=ci-validation-metrics-token-min-24-chars \
+          AUTH_RATE_LIMIT_FAIL_CLOSED=true \
+          npx tsx scripts/validate-deployment-config.ts --strict
+
+          NODE_ENV=production \
+          ORIV_STRICT_CONFIG_VALIDATION=1 \
+          ORIV_DEPLOYMENT_TOPOLOGY=multi-instance \
+          ORIV_QUEUE_BACKEND=redis \
+          ORIV_REDIS_URL="rediss://:ci-check-token@redis.example.internal:6380/0" \
+          ORIV_COMPILER_ISOLATION_MODE=container \
+          ORIV_COMPILER_CONTAINER_RUNTIME=docker \
+          ORIV_COMPILER_WORKER_IMAGE="ghcr.io/origlena/oriv-compile-worker:sha-ci" \
+          ORIV_COMPILER_WORKER_DIGEST="sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" \
+          ORIV_ARTIFACT_STORAGE_MODE=cloud \
+          ORIV_ARTIFACT_CLOUD_PROVIDER=s3 \
+          ORIV_ARTIFACT_BUCKET=oriv-ci-validation-bucket \
+          ORIV_ARTIFACT_ACCESS_KEY_ID=ci-validation-key \
+          ORIV_ARTIFACT_SECRET_ACCESS_KEY=ci-validation-secret \
+          AUTH_RATE_LIMIT_FAIL_CLOSED=true \
+          npx tsx scripts/validate-deployment-config.ts --worker --strict
+
+      - name: Validate Docker Compose production, worker-host, and staging manifests
+        run: |
+          ORIV_REDIS_PASSWORD=ci-redis-pw \
+          ORIV_IMAGE_TAG=sha-ci \
+          ORIV_ARTIFACT_BUCKET=oriv-ci-bucket \
+          ORIV_ARTIFACT_ENDPOINT=https://s3.us-east-1.amazonaws.com \
+          ORIV_ARTIFACT_ACCESS_KEY_ID=ci-ak \
+          ORIV_ARTIFACT_SECRET_ACCESS_KEY=ci-sk \
+          ORIV_METRICS_TOKEN=ci-metrics-token-24-chars-ok \
+          docker compose -f deploy/docker-compose.production.yml config -q
+
+          ORIV_IMAGE_TAG=sha-ci \
+          ORIV_REDIS_URL="rediss://:ci-redis-pw@redis.example.internal:6380/0" \
+          ORIV_COMPILER_WORKER_IMAGE="ghcr.io/origlena/oriv-compile-worker:sha-ci" \
+          ORIV_COMPILER_WORKER_DIGEST="sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" \
+          ORIV_ARTIFACT_BUCKET=oriv-ci-bucket \
+          ORIV_ARTIFACT_ENDPOINT=https://s3.us-east-1.amazonaws.com \
+          ORIV_ARTIFACT_ACCESS_KEY_ID=ci-ak \
+          ORIV_ARTIFACT_SECRET_ACCESS_KEY=ci-sk \
+          docker compose -f deploy/docker-compose.worker-host.yml config -q
+
+          ORIV_STAGING_REDIS_PASSWORD=ci-stg-pw \
+          ORIV_STAGING_IMAGE_TAG=sha-ci \
+          ORIV_STAGING_ARTIFACT_BUCKET=oriv-staging-bucket \
+          ORIV_STAGING_ARTIFACT_ENDPOINT=https://s3.us-east-1.amazonaws.com \
+          ORIV_STAGING_ARTIFACT_ACCESS_KEY_ID=ci-ak \
+          ORIV_STAGING_ARTIFACT_SECRET_ACCESS_KEY=ci-sk \
+          ORIV_STAGING_METRICS_TOKEN=ci-staging-metrics-token-24 \
+          ORIV_STAGING_COMPILER_WORKER_IMAGE="ghcr.io/origlena/oriv-compile-worker:sha-ci" \
+          ORIV_STAGING_COMPILER_WORKER_DIGEST="sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" \
+          docker compose -f deploy/docker-compose.staging.yml config -q
+
+  real-redis-integration:
+    name: Real Redis 7.4 Integration & Phase 10 Suite
+    needs: provenance-and-config-gate
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies cleanly from lockfile
+        run: npm ci
+
+      - name: Run Phase 10 test suite against real Redis 7.4
+        env:
+          NODE_ENV: test
+          ORIV_LIVE_REDIS_URL: redis://127.0.0.1:6379/0
+        run: npx tsx --test features/compiler/compiler-phase10.test.ts
+
+  build-and-scan-images:
+    name: Build Immutable Images, Verify Digests, Trivy Scan & SBOM
+    needs: provenance-and-config-gate
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: sha-${{ github.sha }}
+      worker_digest: ${{ steps.digest.outputs.worker_digest }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build immutable Next.js app image (zero Docker socket / zero toolchain)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.app
+          load: true
+          tags: oriv-studio-app:sha-${{ github.sha }}
+          cache-from: type=gha,scope=app
+          cache-to: type=gha,scope=app,mode=max
+
+      - name: Build immutable hardened compile worker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: workers/compile-worker/Dockerfile
+          load: true
+          tags: oriv-compile-worker:sha-${{ github.sha }}
+          cache-from: type=gha,scope=worker
+          cache-to: type=gha,scope=worker,mode=max
+          build-args: |
+            ARDUINO_CLI_VERSION=1.6.0
+            ARDUINO_AVR_VERSION=1.8.8
+            ARDUINO_ESP32_VERSION=3.1.1
+            INSTALL_ESP32_CLASSIC=false
+
+      - name: Build immutable dedicated worker-agent image (zero Docker socket / bwrap + toolchain)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.worker-agent
+          load: true
+          tags: oriv-compile-worker-agent:sha-${{ github.sha }}
+          cache-from: type=gha,scope=worker-agent
+          cache-to: type=gha,scope=worker-agent,mode=max
+          build-args: |
+            ARDUINO_CLI_VERSION=1.6.0
+            ARDUINO_AVR_VERSION=1.8.8
+            ARDUINO_ESP32_VERSION=3.1.1
+            INSTALL_ESP32_CLASSIC=false
+
+      - name: Verify immutable image digests & non-floating tags
+        id: digest
+        run: |
+          set -euo pipefail
+          APP_ID=$(docker image inspect --format='{{.Id}}' "oriv-studio-app:sha-${{ github.sha }}")
+          WORKER_ID=$(docker image inspect --format='{{.Id}}' "oriv-compile-worker:sha-${{ github.sha }}")
+          AGENT_ID=$(docker image inspect --format='{{.Id}}' "oriv-compile-worker-agent:sha-${{ github.sha }}")
+          echo "app_digest=${APP_ID}"
+          echo "worker_digest=${WORKER_ID}"
+          echo "agent_digest=${AGENT_ID}"
+          echo "${APP_ID}" | grep -Eq '^sha256:[a-f0-9]{64}$'
+          echo "${WORKER_ID}" | grep -Eq '^sha256:[a-f0-9]{64}$'
+          echo "${AGENT_ID}" | grep -Eq '^sha256:[a-f0-9]{64}$'
+          echo "worker_digest=${WORKER_ID}" >> "$GITHUB_OUTPUT"
+
+      - name: Run worker image startup healthcheck (--network=none --read-only --cap-drop=ALL)
+        run: |
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true \
+            --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+            oriv-compile-worker:sha-${{ github.sha }} --healthcheck
+
+      - name: Scan app image with Trivy (FAIL on CRITICAL CVEs)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: oriv-studio-app:sha-${{ github.sha }}
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL
+
+      - name: Scan compiler worker image with Trivy (FAIL on CRITICAL CVEs)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: oriv-compile-worker:sha-${{ github.sha }}
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL
+
+      - name: Scan worker-agent image with Trivy (FAIL on CRITICAL CVEs)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: oriv-compile-worker-agent:sha-${{ github.sha }}
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL
+
+      - name: Generate SPDX SBOMs for all release images
+        run: mkdir -p sboms
+
+      - name: Generate SBOM — oriv-studio-app
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: oriv-studio-app:sha-${{ github.sha }}
+          format: spdx-json
+          output: sboms/oriv-studio-app.spdx.json
+
+      - name: Generate SBOM — oriv-compile-worker
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: oriv-compile-worker:sha-${{ github.sha }}
+          format: spdx-json
+          output: sboms/oriv-compile-worker.spdx.json
+
+      - name: Generate SBOM — oriv-compile-worker-agent
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: oriv-compile-worker-agent:sha-${{ github.sha }}
+          format: spdx-json
+          output: sboms/oriv-compile-worker-agent.spdx.json
+
+      - name: Upload image SBOM artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: oriv-phase10-sboms
+          retention-days: 14
+          path: sboms/*.spdx.json
+
+  live-infra-isolation-storage-staging:
+    name: Live Redis 7.4, S3 Provider, Bubblewrap, Docker Isolation & Staging E2E
+    needs: [provenance-and-config-gate, build-and-scan-images]
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies cleanly from lockfile
+        run: npm ci
+
+      - name: Install Linux Bubblewrap (bwrap) and verify kernel userns support
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          bwrap --version
+          if ! bwrap --unshare-all --die-with-parent --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 --tmpfs /tmp --proc /proc --dev /dev /bin/true 2>/dev/null; then
+            echo "Ubuntu host restricts unprivileged userns; adjusting kernel.apparmor_restrict_unprivileged_userns=0 for CI test host..."
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          fi
+          bwrap --unshare-all --die-with-parent --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 --tmpfs /tmp --proc /proc --dev /dev /bin/true
+
+      - name: Start disposable S3-compatible server (VersityGW) & provision private bucket
+        run: |
+          set -euo pipefail
+          docker rm -f oriv-ci-s3 >/dev/null 2>&1 || true
+          mkdir -p /tmp/oriv-s3-data
+          docker run -d --name oriv-ci-s3 -p 127.0.0.1:9000:9000 \
+            -v /tmp/oriv-s3-data:/data \
+            -e ROOT_ACCESS_KEY=orivciaccesskey \
+            -e ROOT_SECRET_KEY=orivcisecretkey123 \
+            -e VGW_PORT=:9000 \
+            versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158 \
+            posix /data
+          for i in $(seq 1 30); do
+            code=$(curl -sS -o /dev/null -w "%{http_code}" http://127.0.0.1:9000/ || echo "000")
+            if [ "$code" != "000" ]; then
+              echo "VersityGW S3 server ready (HTTP $code)"
+              break
+            fi
+            sleep 1
+          done
+          node -e '
+            const crypto = require("crypto");
+            async function createPrivateBucket() {
+              const endpoint = "http://127.0.0.1:9000";
+              const bucket = "oriv-live-ci-artifacts";
+              const region = "us-east-1";
+              const ak = "orivciaccesskey";
+              const sk = "orivcisecretkey123";
+              const now = new Date();
+              const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
+              const dateStamp = amzDate.slice(0, 8);
+              const payloadHash = crypto.createHash("sha256").update("").digest("hex");
+              const canonicalHeaders = `host:127.0.0.1:9000\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amzDate}\n`;
+              const signedHeaders = "host;x-amz-content-sha256;x-amz-date";
+              const canonicalRequest = ["PUT", `/${bucket}`, "", canonicalHeaders, signedHeaders, payloadHash].join("\n");
+              const scope = `${dateStamp}/${region}/s3/aws4_request`;
+              const strToSign = ["AWS4-HMAC-SHA256", amzDate, scope, crypto.createHash("sha256").update(canonicalRequest).digest("hex")].join("\n");
+              const hmac = (k, d) => crypto.createHmac("sha256", k).update(d).digest();
+              const kSig = hmac(hmac(hmac(hmac("AWS4" + sk, dateStamp), region), "s3"), "aws4_request");
+              const sig = hmac(kSig, strToSign).toString("hex");
+              const res = await fetch(`${endpoint}/${bucket}`, {
+                method: "PUT",
+                headers: {
+                  "x-amz-content-sha256": payloadHash,
+                  "x-amz-date": amzDate,
+                  Authorization: `AWS4-HMAC-SHA256 Credential=${ak}/${scope}, SignedHeaders=${signedHeaders}, Signature=${sig}`,
+                },
+              });
+              if (!res.ok && res.status !== 409) {
+                throw new Error(`CreateBucket failed: ${res.status} ${await res.text()}`);
+              }
+              console.log("Created private S3 bucket:", bucket, "status:", res.status);
+            }
+            createPrivateBucket().catch((e) => { console.error(e); process.exit(1); });
+          '
+
+      - name: Set up Docker Buildx & load hardened compile worker image
+        uses: docker/setup-buildx-action@v3
+
+      - name: Load hardened compile worker image from cache
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: workers/compile-worker/Dockerfile
+          load: true
+          tags: oriv-compile-worker:sha-${{ github.sha }}
+          cache-from: type=gha,scope=worker
+          build-args: |
+            ARDUINO_CLI_VERSION=1.6.0
+            ARDUINO_AVR_VERSION=1.8.8
+            ARDUINO_ESP32_VERSION=3.1.1
+            INSTALL_ESP32_CLASSIC=false
+
+      - name: Run Live Infrastructure Verification (Real Redis 7.4, S3, bwrap, Docker, Staging E2E & Bounded Perf)
+        env:
+          NODE_ENV: test
+          ORIV_REQUIRE_LIVE_INFRA: "1"
+          ORIV_LIVE_REDIS_URL: redis://127.0.0.1:6379/0
+          ORIV_LIVE_S3_ENDPOINT: http://127.0.0.1:9000
+          ORIV_LIVE_S3_BUCKET: oriv-live-ci-artifacts
+          ORIV_LIVE_S3_REGION: us-east-1
+          ORIV_LIVE_S3_ACCESS_KEY: orivciaccesskey
+          ORIV_LIVE_S3_SECRET_KEY: orivcisecretkey123
+          ORIV_TEST_REAL_BWRAP: "1"
+          ORIV_TEST_REAL_DOCKER: "1"
+          ORIV_DOCKER_WORKER_IMAGE: oriv-compile-worker:sha-${{ github.sha }}
+        run: npx tsx --test scripts/live-infra-verify.test.ts
+
+      - name: Cleanup disposable S3 server
+        if: always()
+        run: |
+          docker rm -f oriv-ci-s3 >/dev/null 2>&1 || true
+          rm -rf /tmp/oriv-s3-data || true
+
+  staging-verification:
+    name: Staging Deployment & HTTP Probe Gate
+    needs: [build-and-scan-images, live-infra-isolation-storage-staging]
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'verify-staging'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Staging deployment & healthcheck gate
+        run: |
+          echo "Staging verification gate triggered for tag: ${{ needs.build-and-scan-images.outputs.image_tag }}"
+          if [ -z "${{ vars.STAGING_BASE_URL }}" ]; then
+            echo "STAGING_BASE_URL not provisioned yet; live external staging deployment remains BLOCKED."
+            exit 0
+          fi
+          curl -fsS "${{ vars.STAGING_BASE_URL }}/api/health/live"
+          curl -fsS "${{ vars.STAGING_BASE_URL }}/api/health/ready"
+
+  production-promote-or-rollback:
+    name: Production Deployment / Rollback (Manual Environment Approval Required)
+    needs: [build-and-scan-images, live-infra-isolation-storage-staging]
+    if: github.event_name == 'workflow_dispatch' && (github.event.inputs.action == 'deploy-production' || github.event.inputs.action == 'rollback-production')
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Validate explicit production authorization & target tag
+        run: |
+          ACTION="${{ github.event.inputs.action }}"
+          TAG="${{ github.event.inputs.target_image_tag || needs.build-and-scan-images.outputs.image_tag }}"
+          echo "Executing ${ACTION} with immutable image tag: ${TAG}"
+          if [ "$ACTION" = "rollback-production" ] && [ -z "${{ github.event.inputs.target_image_tag }}" ]; then
+            echo "ERROR: rollback-production requires an explicit target_image_tag."
+            exit 1
+          fi
+          if [ -z "${{ vars.PRODUCTION_BASE_URL }}" ]; then
+            echo "PRODUCTION_BASE_URL is not configured; operator provisioning required before live rollout."
+            exit 1
+          fi
+          echo "Verified environment protection gate for ${ACTION} (${TAG})."

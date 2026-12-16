@@ -8,11 +8,41 @@ import type {
   FirmwareArtifactExtension,
   FirmwareArtifactMetadata,
 } from '@/features/compiler/types/compiler.types';
+import { metricsCollector } from '@/server/observability/metrics';
+import {
+  CloudObjectArtifactStorage,
+  LocalTempArtifactStorage,
+  resolveArtifactStorageAdapter,
+  type ArtifactStorageAdapter,
+} from './storage-adapter';
 
 export const ARTIFACT_ROOT_DIR = path.join(os.tmpdir(), 'oriv-artifacts');
 export const MAX_ARTIFACT_BYTES = 8 * 1024 * 1024; // 8 MB single artifact cap
 export const MAX_BUILD_TOTAL_ARTIFACT_BYTES = 16 * 1024 * 1024; // 16 MB per build cap
 export const ARTIFACT_RETENTION_MS = 6 * 60 * 60 * 1000; // 6 hours
+
+let testArtifactStorageOverride: ArtifactStorageAdapter | null = null;
+
+export function setArtifactStorageAdapterForTesting(
+  adapter: ArtifactStorageAdapter | null
+): void {
+  if (
+    adapter !== null &&
+    process.env.NODE_ENV !== 'test' &&
+    process.env.ORIV_ALLOW_TEST_PROVIDERS !== '1'
+  ) {
+    throw new Error('Artifact storage adapter overrides are restricted to test environments.');
+  }
+  testArtifactStorageOverride = adapter;
+}
+
+export function getActiveArtifactStorageAdapter(): ArtifactStorageAdapter {
+  if (testArtifactStorageOverride) return testArtifactStorageOverride;
+  if (process.env.ORIV_ARTIFACT_STORAGE_MODE?.trim().toLowerCase() === 'cloud') {
+    return resolveArtifactStorageAdapter(process.env);
+  }
+  return new LocalTempArtifactStorage(ARTIFACT_ROOT_DIR);
+}
 
 const SAFE_BUILD_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 const SAFE_ARTIFACT_NAME_RE = /^[a-zA-Z0-9._-]{1,96}\.(?:hex|elf|bin|map|json)$/;
@@ -175,17 +205,6 @@ export function validateArtifactBuffer(
   }
 }
 
-function getBuildArtifactDir(buildId: string): string {
-  if (!SAFE_BUILD_ID_RE.test(buildId)) {
-    throw new Error('Invalid buildId for artifact storage.');
-  }
-  const resolved = path.resolve(ARTIFACT_ROOT_DIR, buildId);
-  if (!resolved.startsWith(path.resolve(ARTIFACT_ROOT_DIR) + path.sep)) {
-    throw new Error('Artifact directory escapes storage root.');
-  }
-  return resolved;
-}
-
 export function computeSha256Hex(buf: Buffer): string {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
@@ -200,12 +219,23 @@ export async function storeBuildArtifacts(params: {
   candidateFiles: string[];
   primaryExtension: '.hex' | '.bin';
   allowedExtensions: readonly FirmwareArtifactExtension[];
+  storageAdapter?: ArtifactStorageAdapter;
 }): Promise<{
   artifacts: FirmwareArtifactMetadata[];
   validationErrors: string[];
 }> {
-  const destDir = getBuildArtifactDir(params.buildId);
-  await fs.mkdir(destDir, { recursive: true, mode: 0o700 });
+  if (!SAFE_BUILD_ID_RE.test(params.buildId)) {
+    throw new Error('Invalid buildId for artifact storage.');
+  }
+
+  const storage = params.storageAdapter ?? getActiveArtifactStorageAdapter();
+  const readiness = await storage.probeReadiness();
+  if (!readiness.ok) {
+    return {
+      artifacts: [],
+      validationErrors: [readiness.reason],
+    };
+  }
 
   const resolvedSourceRoot = path.resolve(params.sourceOutputDir);
   const artifacts: FirmwareArtifactMetadata[] = [];
@@ -213,102 +243,116 @@ export async function storeBuildArtifacts(params: {
   const expiresAt = new Date(Date.now() + ARTIFACT_RETENTION_MS).toISOString();
   let totalStoredBytes = 0;
 
-  for (const relName of params.candidateFiles) {
-    const baseName = path.basename(relName);
-    if (baseName !== relName || !SAFE_ARTIFACT_NAME_RE.test(baseName)) {
-      continue;
+  try {
+    for (const relName of params.candidateFiles) {
+      const baseName = path.basename(relName);
+      if (baseName !== relName || !SAFE_ARTIFACT_NAME_RE.test(baseName)) {
+        continue;
+      }
+
+      const ext = path.extname(baseName).toLowerCase() as FirmwareArtifactExtension;
+      if (!params.allowedExtensions.includes(ext)) continue;
+
+      const isBootloader = ext === '.bin' && baseName.includes('.bootloader.');
+      const isPartitions = ext === '.bin' && baseName.includes('.partitions.');
+      const isMerged = ext === '.bin' && baseName.includes('.merged.');
+
+      const srcPath = path.resolve(resolvedSourceRoot, baseName);
+      if (!srcPath.startsWith(resolvedSourceRoot + path.sep)) {
+        validationErrors.push(`Rejected artifact path outside worker output dir: ${baseName}`);
+        continue;
+      }
+
+      let lstat;
+      try {
+        lstat = await fs.lstat(srcPath);
+      } catch {
+        continue;
+      }
+
+      // Strict symlink escape rejection
+      if (lstat.isSymbolicLink() || !lstat.isFile()) {
+        validationErrors.push(`Rejected non-regular or symlink artifact file: ${baseName}`);
+        continue;
+      }
+
+      if (lstat.size === 0 || lstat.size > MAX_ARTIFACT_BYTES) {
+        validationErrors.push(
+          `Artifact ${baseName} size (${lstat.size} bytes) is outside allowed bounds (1 B - 8 MB).`
+        );
+        continue;
+      }
+
+      if (totalStoredBytes + lstat.size > MAX_BUILD_TOTAL_ARTIFACT_BYTES) {
+        validationErrors.push(
+          `Total artifacts for build ${params.buildId} exceed the 16 MB storage cap.`
+        );
+        continue;
+      }
+
+      const buffer = await fs.readFile(srcPath);
+      const check = isPartitions
+        ? validateEsp32PartitionsBuffer(buffer)
+        : validateArtifactBuffer(ext, buffer);
+      if (!check.valid) {
+        validationErrors.push(`${baseName}: ${check.reason}`);
+        continue;
+      }
+
+      const normalizedFileName = isBootloader
+        ? 'bootloader.bin'
+        : isPartitions
+        ? 'partitions.bin'
+        : isMerged
+        ? 'merged.bin'
+        : ext === '.hex'
+        ? 'firmware.hex'
+        : ext === '.bin'
+        ? 'firmware.bin'
+        : ext === '.elf'
+        ? 'firmware.elf'
+        : ext === '.map'
+        ? 'firmware.map'
+        : 'build-report.json';
+
+      if (artifacts.some((a) => a.fileName === normalizedFileName)) {
+        continue;
+      }
+
+      const sha256 = computeSha256Hex(buffer);
+      const contentType = CONTENT_TYPE_BY_EXT[ext];
+
+      await storage.writeObject(params.buildId, normalizedFileName, buffer, {
+        contentType,
+        sha256,
+        expiresAt,
+      });
+
+      totalStoredBytes += buffer.length;
+      const isPrimary =
+        ext === params.primaryExtension && !isBootloader && !isPartitions && !isMerged;
+      artifacts.push({
+        fileName: normalizedFileName,
+        extension: ext,
+        sizeBytes: buffer.length,
+        sha256,
+        contentType,
+        isPrimary,
+        validated: true,
+        expiresAt,
+      });
     }
-
-    const ext = path.extname(baseName).toLowerCase() as FirmwareArtifactExtension;
-    if (!params.allowedExtensions.includes(ext)) continue;
-
-    const isBootloader = ext === '.bin' && baseName.includes('.bootloader.');
-    const isPartitions = ext === '.bin' && baseName.includes('.partitions.');
-    const isMerged = ext === '.bin' && baseName.includes('.merged.');
-
-    const srcPath = path.resolve(resolvedSourceRoot, baseName);
-    if (!srcPath.startsWith(resolvedSourceRoot + path.sep)) {
-      validationErrors.push(`Rejected artifact path outside worker output dir: ${baseName}`);
-      continue;
-    }
-
-    let lstat;
-    try {
-      lstat = await fs.lstat(srcPath);
-    } catch {
-      continue;
-    }
-
-    // Strict symlink escape rejection
-    if (lstat.isSymbolicLink() || !lstat.isFile()) {
-      validationErrors.push(`Rejected non-regular or symlink artifact file: ${baseName}`);
-      continue;
-    }
-
-    if (lstat.size === 0 || lstat.size > MAX_ARTIFACT_BYTES) {
-      validationErrors.push(
-        `Artifact ${baseName} size (${lstat.size} bytes) is outside allowed bounds (1 B - 8 MB).`
-      );
-      continue;
-    }
-
-    if (totalStoredBytes + lstat.size > MAX_BUILD_TOTAL_ARTIFACT_BYTES) {
-      validationErrors.push(
-        `Total artifacts for build ${params.buildId} exceed the 16 MB storage cap.`
-      );
-      continue;
-    }
-
-    const buffer = await fs.readFile(srcPath);
-    const check = isPartitions
-      ? validateEsp32PartitionsBuffer(buffer)
-      : validateArtifactBuffer(ext, buffer);
-    if (!check.valid) {
-      validationErrors.push(`${baseName}: ${check.reason}`);
-      continue;
-    }
-
-    const normalizedFileName = isBootloader
-      ? 'bootloader.bin'
-      : isPartitions
-      ? 'partitions.bin'
-      : isMerged
-      ? 'merged.bin'
-      : ext === '.hex'
-      ? 'firmware.hex'
-      : ext === '.bin'
-      ? 'firmware.bin'
-      : ext === '.elf'
-      ? 'firmware.elf'
-      : ext === '.map'
-      ? 'firmware.map'
-      : 'build-report.json';
-
-    if (artifacts.some((a) => a.fileName === normalizedFileName)) {
-      continue;
-    }
-
-    const destPath = path.resolve(destDir, normalizedFileName);
-    if (!destPath.startsWith(destDir + path.sep)) {
-      continue;
-    }
-
-    await fs.writeFile(destPath, buffer, { mode: 0o600 });
-    totalStoredBytes += buffer.length;
-
-    const sha256 = computeSha256Hex(buffer);
-    const isPrimary =
-      ext === params.primaryExtension && !isBootloader && !isPartitions && !isMerged;
-    artifacts.push({
-      fileName: normalizedFileName,
-      extension: ext,
-      sizeBytes: buffer.length,
-      sha256,
-      contentType: CONTENT_TYPE_BY_EXT[ext],
-      isPrimary,
-      validated: true,
-      expiresAt,
-    });
+  } catch (err) {
+    // Interrupted-upload recovery: roll back partial objects so incomplete build artifacts are never orphaned
+    await storage.deleteBuildObjects(params.buildId).catch(() => {});
+    return {
+      artifacts: [],
+      validationErrors: [
+        err instanceof Error
+          ? `Artifact upload failed and was rolled back: ${err.message}`
+          : 'Artifact upload failed and was rolled back.',
+      ],
+    };
   }
 
   return { artifacts, validationErrors };
@@ -320,10 +364,12 @@ export async function storeBuildArtifacts(params: {
  */
 export async function storeBuildReportArtifact(
   buildId: string,
-  report: Record<string, unknown>
+  report: Record<string, unknown>,
+  storageAdapter?: ArtifactStorageAdapter
 ): Promise<FirmwareArtifactMetadata> {
-  const destDir = getBuildArtifactDir(buildId);
-  await fs.mkdir(destDir, { recursive: true, mode: 0o700 });
+  if (!SAFE_BUILD_ID_RE.test(buildId)) {
+    throw new Error('Invalid buildId for artifact storage.');
+  }
 
   const fileName = 'build-report.json';
   const payload = JSON.stringify(report, null, 2);
@@ -333,21 +379,25 @@ export async function storeBuildReportArtifact(
     throw new Error(check.reason || 'Invalid build report JSON.');
   }
 
-  const destPath = path.resolve(destDir, fileName);
-  if (!destPath.startsWith(destDir + path.sep)) {
-    throw new Error('Build report destination escapes storage root.');
-  }
+  const storage = storageAdapter ?? getActiveArtifactStorageAdapter();
+  const sha256 = computeSha256Hex(buffer);
+  const expiresAt = new Date(Date.now() + ARTIFACT_RETENTION_MS).toISOString();
 
-  await fs.writeFile(destPath, buffer, { mode: 0o600 });
+  await storage.writeObject(buildId, fileName, buffer, {
+    contentType: CONTENT_TYPE_BY_EXT['.json'],
+    sha256,
+    expiresAt,
+  });
+
   return {
     fileName,
     extension: '.json',
     sizeBytes: buffer.length,
-    sha256: computeSha256Hex(buffer),
+    sha256,
     contentType: CONTENT_TYPE_BY_EXT['.json'],
     isPrimary: false,
     validated: true,
-    expiresAt: new Date(Date.now() + ARTIFACT_RETENTION_MS).toISOString(),
+    expiresAt,
   };
 }
 
@@ -373,7 +423,8 @@ export type ReadArtifactResult =
 export async function readVerifiedBuildArtifact(
   buildId: string,
   fileName: string,
-  expectedSha256?: string
+  expectedSha256?: string,
+  storageAdapter?: ArtifactStorageAdapter
 ): Promise<ReadArtifactResult> {
   if (!SAFE_BUILD_ID_RE.test(buildId) || !SAFE_ARTIFACT_NAME_RE.test(fileName)) {
     return {
@@ -383,26 +434,11 @@ export async function readVerifiedBuildArtifact(
     };
   }
 
-  const dir = getBuildArtifactDir(buildId);
-  const target = path.resolve(dir, fileName);
-  if (!target.startsWith(dir + path.sep)) {
-    return {
-      ok: false,
-      code: 'INVALID_REQUEST',
-      error: 'Artifact path escapes storage directory.',
-    };
-  }
+  const storage = storageAdapter ?? getActiveArtifactStorageAdapter();
 
   try {
-    const lstat = await fs.lstat(target);
-    if (lstat.isSymbolicLink() || !lstat.isFile()) {
-      return {
-        ok: false,
-        code: 'SYMLINK_REJECTED',
-        error: 'Artifact rejected because storage entry is not a regular file.',
-      };
-    }
-    if (lstat.size === 0 || lstat.size > MAX_ARTIFACT_BYTES) {
+    const buffer = await storage.readObject(buildId, fileName);
+    if (buffer.length === 0 || buffer.length > MAX_ARTIFACT_BYTES) {
       return {
         ok: false,
         code: 'NOT_FOUND',
@@ -410,10 +446,9 @@ export async function readVerifiedBuildArtifact(
       };
     }
 
-    const buffer = await fs.readFile(target);
     const actualSha256 = computeSha256Hex(buffer);
-
     if (expectedSha256 && actualSha256 !== expectedSha256) {
+      metricsCollector.recordArtifactDownload(buffer.length, false);
       return {
         ok: false,
         code: 'INTEGRITY_MISMATCH',
@@ -421,6 +456,7 @@ export async function readVerifiedBuildArtifact(
       };
     }
 
+    metricsCollector.recordArtifactDownload(buffer.length, true);
     const ext = path.extname(fileName).toLowerCase() as FirmwareArtifactExtension;
     return {
       ok: true,
@@ -430,13 +466,90 @@ export async function readVerifiedBuildArtifact(
       sizeBytes: buffer.length,
       sha256: actualSha256,
     };
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('SYMLINK_REJECTED')) {
+      return {
+        ok: false,
+        code: 'SYMLINK_REJECTED',
+        error: 'Artifact rejected because storage entry is not a regular file.',
+      };
+    }
+    if (msg.includes('INTEGRITY_MISMATCH')) {
+      return {
+        ok: false,
+        code: 'INTEGRITY_MISMATCH',
+        error: 'Firmware artifact failed SHA-256 integrity verification during download.',
+      };
+    }
     return {
       ok: false,
       code: 'NOT_FOUND',
-      error: 'Artifact has expired or is no longer present in temporary build storage.',
+      error: 'Artifact has expired or is no longer present in build storage.',
     };
   }
+}
+
+export async function getVerifiedArtifactSignedUrl(params: {
+  buildId: string;
+  fileName: string;
+  expectedSha256?: string;
+  expiresInSeconds?: number;
+  storageAdapter?: ArtifactStorageAdapter;
+}): Promise<
+  | { ok: true; url: string; expiresInSeconds: number; contentType: string }
+  | { ok: false; code: 'INVALID_REQUEST' | 'UNSUPPORTED' | 'NOT_FOUND' | 'INTEGRITY_MISMATCH'; error: string }
+> {
+  if (!SAFE_BUILD_ID_RE.test(params.buildId) || !SAFE_ARTIFACT_NAME_RE.test(params.fileName)) {
+    return { ok: false, code: 'INVALID_REQUEST', error: 'Invalid buildId or artifact file name.' };
+  }
+
+  const storage = params.storageAdapter ?? getActiveArtifactStorageAdapter();
+  if (storage.storageMode !== 'cloud-object' || !storage.getSignedDownloadUrl) {
+    return {
+      ok: false,
+      code: 'UNSUPPORTED',
+      error: 'Signed download URLs are only available when ORIV_ARTIFACT_STORAGE_MODE=cloud.',
+    };
+  }
+
+  if (storage.getObjectMetadata) {
+    const meta = await storage.getObjectMetadata(params.buildId, params.fileName);
+    if (!meta) {
+      return {
+        ok: false,
+        code: 'NOT_FOUND',
+        error: 'Artifact object does not exist in cloud storage.',
+      };
+    }
+    if (params.expectedSha256 && meta.sha256 && meta.sha256 !== params.expectedSha256) {
+      metricsCollector.recordArtifactDownload(meta.sizeBytes, false);
+      return {
+        ok: false,
+        code: 'INTEGRITY_MISMATCH',
+        error: 'Cloud artifact SHA-256 metadata does not match build manifest.',
+      };
+    }
+  }
+
+  const ext = path.extname(params.fileName).toLowerCase() as FirmwareArtifactExtension;
+  const contentType = CONTENT_TYPE_BY_EXT[ext] ?? 'application/octet-stream';
+  const ttlSec = Math.min(300, Math.max(30, Math.round(params.expiresInSeconds ?? 120)));
+
+  const url =
+    storage instanceof CloudObjectArtifactStorage
+      ? await storage.getSignedDownloadUrl(params.buildId, params.fileName, ttlSec, contentType)
+      : await storage.getSignedDownloadUrl(params.buildId, params.fileName, ttlSec);
+
+  if (!url) {
+    return {
+      ok: false,
+      code: 'UNSUPPORTED',
+      error: 'Cloud storage signed URL generation is not configured.',
+    };
+  }
+
+  return { ok: true, url, expiresInSeconds: ttlSec, contentType };
 }
 
 /**
@@ -478,22 +591,17 @@ export function buildArtifactManifest(job: BuildJobRecord): ArtifactManifestResp
 /**
  * Deletes expired artifact directories older than ARTIFACT_RETENTION_MS.
  */
-export async function pruneExpiredArtifacts(): Promise<number> {
-  let removed = 0;
-  try {
-    const entries = await fs.readdir(ARTIFACT_ROOT_DIR, { withFileTypes: true });
-    const now = Date.now();
-    for (const entry of entries) {
-      if (!entry.isDirectory() || !SAFE_BUILD_ID_RE.test(entry.name)) continue;
-      const fullPath = path.join(ARTIFACT_ROOT_DIR, entry.name);
-      const stat = await fs.stat(fullPath);
-      if (now - stat.mtimeMs > ARTIFACT_RETENTION_MS) {
-        await fs.rm(fullPath, { recursive: true, force: true });
-        removed += 1;
-      }
-    }
-  } catch {
-    // Artifact directory not yet created
-  }
-  return removed;
+export async function pruneExpiredArtifacts(
+  storageAdapter?: ArtifactStorageAdapter
+): Promise<number> {
+  const storage = storageAdapter ?? getActiveArtifactStorageAdapter();
+  return storage.pruneExpiredBuilds(ARTIFACT_RETENTION_MS);
+}
+
+export async function deleteBuildArtifacts(
+  buildId: string,
+  storageAdapter?: ArtifactStorageAdapter
+): Promise<void> {
+  const storage = storageAdapter ?? getActiveArtifactStorageAdapter();
+  await storage.deleteBuildObjects(buildId);
 }

@@ -1,0 +1,51 @@
+# ORI V STUDIO — Dedicated Docker-Host Compiler Worker Stack
+#
+# Use this manifest ONLY on a dedicated, isolated compiler worker VM / host where
+# `CompilerWorkerDaemon` orchestrates ephemeral `oriv-compile-worker` containers
+# (`--network=none --read-only --cap-drop=ALL --pids-limit=64 --memory=...`)
+# instead of nested bubblewrap (`local-isolated`).
+#
+# SECURITY TRUST BOUNDARY:
+# - Web application instances (`app-1`, `app-2`) MUST NEVER run on this host or receive `/var/run/docker.sock`.
+# - `ORIV_COMPILER_WORKER_IMAGE` MUST use an immutable tag/digest and `ORIV_COMPILER_WORKER_DIGEST` is required.
+# - The daemon connects outbound ONLY to managed Redis and private cloud object storage;
+#   ephemeral compile containers run with `--network=none`.
+
+services:
+  compile-worker-host:
+    image: oriv-compile-worker-agent:${ORIV_IMAGE_TAG:?Set immutable ORIV_IMAGE_TAG}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      ORIV_DEPLOYMENT_TOPOLOGY: multi-instance
+      ORIV_QUEUE_BACKEND: redis
+      ORIV_REDIS_URL: ${ORIV_REDIS_URL:?Set managed TLS ORIV_REDIS_URL}
+      ORIV_BULLMQ_PREFIX: oriv:builds
+      ORIV_COMPILER_ISOLATION_MODE: container
+      ORIV_COMPILER_CONTAINER_RUNTIME: docker
+      ORIV_COMPILER_WORKER_IMAGE: ${ORIV_COMPILER_WORKER_IMAGE:?Set immutable ORIV_COMPILER_WORKER_IMAGE}
+      ORIV_COMPILER_WORKER_DIGEST: ${ORIV_COMPILER_WORKER_DIGEST:?Set pinned sha256 worker digest}
+      ORIV_ARTIFACT_STORAGE_MODE: cloud
+      ORIV_ARTIFACT_CLOUD_PROVIDER: ${ORIV_ARTIFACT_CLOUD_PROVIDER:-s3}
+      ORIV_ARTIFACT_BUCKET: ${ORIV_ARTIFACT_BUCKET:?Set ORIV_ARTIFACT_BUCKET}
+      ORIV_ARTIFACT_REGION: ${ORIV_ARTIFACT_REGION:-us-east-1}
+      ORIV_ARTIFACT_ENDPOINT: ${ORIV_ARTIFACT_ENDPOINT:?Set ORIV_ARTIFACT_ENDPOINT}
+      ORIV_ARTIFACT_FORCE_PATH_STYLE: ${ORIV_ARTIFACT_FORCE_PATH_STYLE:-false}
+      ORIV_ARTIFACT_ACCESS_KEY_ID: ${ORIV_ARTIFACT_ACCESS_KEY_ID:?Set ORIV_ARTIFACT_ACCESS_KEY_ID}
+      ORIV_ARTIFACT_SECRET_ACCESS_KEY: ${ORIV_ARTIFACT_SECRET_ACCESS_KEY:?Set ORIV_ARTIFACT_SECRET_ACCESS_KEY}
+      ORIV_WORKER_HEALTH_HOST: 127.0.0.1
+      ORIV_WORKER_HEALTH_PORT: "9100"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,size=256m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "4.0"
+          memory: 4096M

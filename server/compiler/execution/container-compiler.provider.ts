@@ -4,6 +4,7 @@ import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { CompilerIsolationCapabilities } from '@/features/compiler/types/compiler.types';
+import { computeArchitectureResourceBudgets } from '@/server/compiler/queue/queue-adapter';
 import {
   CompilerIsolationUnavailableError,
   type CompilerIsolationProvider,
@@ -21,6 +22,7 @@ export interface ContainerCompilerProviderOptions {
   env?: Record<string, string | undefined>;
   runtimeBinary?: string;
   workerImage?: string;
+  expectedDigest?: string;
   memoryLimitMb?: number;
   cpuLimit?: string;
   pidsLimit?: number;
@@ -43,9 +45,10 @@ export class ContainerCompilerIsolationProvider implements CompilerIsolationProv
   private readonly env: Record<string, string | undefined>;
   private readonly runtimeBinary: string;
   private readonly workerImage: string;
-  private readonly memoryLimitMb: number;
-  private readonly cpuLimit: string;
-  private readonly pidsLimit: number;
+  private readonly expectedDigest: string | undefined;
+  private readonly memoryLimitMbOverride?: number;
+  private readonly cpuLimitOverride?: string;
+  private readonly pidsLimitOverride?: number;
 
   constructor(options?: ContainerCompilerProviderOptions) {
     this.env = options?.env ?? process.env;
@@ -57,9 +60,36 @@ export class ContainerCompilerIsolationProvider implements CompilerIsolationProv
       options?.workerImage ||
       this.env.ORIV_COMPILER_WORKER_IMAGE?.trim() ||
       DEFAULT_WORKER_IMAGE;
-    this.memoryLimitMb = options?.memoryLimitMb ?? 768;
-    this.cpuLimit = options?.cpuLimit ?? '1.0';
-    this.pidsLimit = options?.pidsLimit ?? 64;
+    this.expectedDigest =
+      options?.expectedDigest?.trim() ||
+      this.env.ORIV_COMPILER_WORKER_DIGEST?.trim() ||
+      undefined;
+    this.memoryLimitMbOverride = options?.memoryLimitMb;
+    this.cpuLimitOverride = options?.cpuLimit;
+    this.pidsLimitOverride = options?.pidsLimit;
+  }
+
+  async cleanupOrphanContainers(): Promise<number> {
+    if (!['docker', 'podman'].includes(this.runtimeBinary)) return 0;
+    try {
+      const { stdout } = await execFileAsync(
+        this.runtimeBinary,
+        ['ps', '-a', '--filter', 'name=oriv-build-', '--format', '{{.Names}}'],
+        { timeout: 4_000 }
+      );
+      const names = stdout
+        .split(/\r?\n/)
+        .map((n) => n.trim())
+        .filter((n) => n.startsWith('oriv-build-'));
+      for (const name of names) {
+        await execFileAsync(this.runtimeBinary, ['rm', '-f', name], { timeout: 4_000 }).catch(
+          () => {}
+        );
+      }
+      return names.length;
+    } catch {
+      return 0;
+    }
   }
 
   async probeCapabilities(): Promise<CompilerIsolationCapabilities> {
@@ -96,9 +126,38 @@ export class ContainerCompilerIsolationProvider implements CompilerIsolationProv
     }
 
     try {
-      await execFileAsync(this.runtimeBinary, ['image', 'inspect', this.workerImage], {
-        timeout: 4_000,
-      });
+      const { stdout } = await execFileAsync(
+        this.runtimeBinary,
+        ['image', 'inspect', '--format', '{{json .RepoDigests}}', this.workerImage],
+        { timeout: 4_000 }
+      );
+      if (this.expectedDigest) {
+        let digests: string[] = [];
+        try {
+          const parsed = JSON.parse(stdout.trim());
+          if (Array.isArray(parsed)) {
+            digests = parsed.filter((d): d is string => typeof d === 'string');
+          }
+        } catch {
+          digests = [];
+        }
+        const matched =
+          this.workerImage.includes(`@${this.expectedDigest}`) ||
+          digests.some((d) => d.endsWith(`@${this.expectedDigest}`) || d === this.expectedDigest);
+        if (!matched) {
+          return {
+            available: false,
+            providerId: this.providerId,
+            mode: 'container',
+            runtimeBinary: this.runtimeBinary,
+            verifiedIsolation: false,
+            networkIsolated: false,
+            filesystemIsolated: false,
+            resourceLimitsEnforced: false,
+            reason: `Compiler worker image "${this.workerImage}" failed pinned digest verification (expected ${this.expectedDigest}).`,
+          };
+        }
+      }
     } catch {
       return {
         available: false,
@@ -137,6 +196,13 @@ export class ContainerCompilerIsolationProvider implements CompilerIsolationProv
     const tempOutputDir = await fs.mkdtemp(path.join(os.tmpdir(), 'oriv-container-out-'));
     const containerName = `oriv-build-${request.buildId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40)}`;
 
+    const budgets = computeArchitectureResourceBudgets();
+    const archBudget = request.fqbn.startsWith('esp32:') ? budgets.esp32 : budgets.avr;
+    const memoryLimitMb = this.memoryLimitMbOverride ?? archBudget.containerMemoryLimitMb;
+    const cpuLimit = this.cpuLimitOverride ?? archBudget.containerCpuLimit;
+    const pidsLimit = this.pidsLimitOverride ?? archBudget.pidsLimit;
+    const tmpfsSizeMb = archBudget.tmpfsSizeMb;
+
     const dockerArgs = [
       'run',
       '--rm',
@@ -148,15 +214,15 @@ export class ContainerCompilerIsolationProvider implements CompilerIsolationProv
       '--cap-drop=ALL',
       '--security-opt=no-new-privileges:true',
       '--memory',
-      `${this.memoryLimitMb}m`,
+      `${memoryLimitMb}m`,
       '--memory-swap',
-      `${this.memoryLimitMb}m`,
+      `${memoryLimitMb}m`,
       '--cpus',
-      this.cpuLimit,
+      cpuLimit,
       '--pids-limit',
-      String(this.pidsLimit),
+      String(pidsLimit),
       '--tmpfs',
-      '/tmp:rw,noexec,nosuid,size=128m',
+      `/tmp:rw,noexec,nosuid,size=${tmpfsSizeMb}m`,
       '-v',
       `${tempOutputDir}:/work-out:rw`,
       '-e',

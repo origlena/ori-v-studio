@@ -1,0 +1,190 @@
+# ORI V STUDIO — Phase 10 Production-Topology Reference Stack
+#
+# Demonstrates multi-instance stateless web application replicas (`app-1`, `app-2`)
+# backed by Redis (`ORIV_QUEUE_BACKEND=redis`), private S3-compatible object storage
+# (`ORIV_ARTIFACT_STORAGE_MODE=cloud`), and an isolated dedicated compiler worker host.
+#
+# SECURITY NOTES:
+# - Web instances (`app-1`, `app-2`) have ZERO Docker socket mounts and read-only rootfs.
+# - Replace placeholder credentials with secret-manager injected values in staging/production.
+# - In cloud production, prefer managed TLS Redis (`rediss://`) and private GCS/S3 buckets.
+
+services:
+  redis:
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --requirepass
+      - ${ORIV_REDIS_PASSWORD:?Set ORIV_REDIS_PASSWORD}
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 512mb
+      - --maxmemory-policy
+      - noeviction
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$ORIV_REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - oriv_internal
+
+  app-1:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.app
+    image: oriv-studio-app:${ORIV_IMAGE_TAG:?Set immutable ORIV_IMAGE_TAG}
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      ORIV_DEPLOYMENT_TOPOLOGY: multi-instance
+      ORIV_QUEUE_BACKEND: redis
+      ORIV_REDIS_URL: redis://:${ORIV_REDIS_PASSWORD}@redis:6379/0
+      ORIV_BULLMQ_PREFIX: oriv:builds
+      ORIV_COMPILER_ISOLATION_MODE: distributed-worker
+      ORIV_ARTIFACT_STORAGE_MODE: cloud
+      ORIV_ARTIFACT_CLOUD_PROVIDER: ${ORIV_ARTIFACT_CLOUD_PROVIDER:-s3}
+      ORIV_ARTIFACT_BUCKET: ${ORIV_ARTIFACT_BUCKET:?Set ORIV_ARTIFACT_BUCKET}
+      ORIV_ARTIFACT_REGION: ${ORIV_ARTIFACT_REGION:-us-east-1}
+      ORIV_ARTIFACT_ENDPOINT: ${ORIV_ARTIFACT_ENDPOINT:?Set ORIV_ARTIFACT_ENDPOINT}
+      ORIV_ARTIFACT_FORCE_PATH_STYLE: ${ORIV_ARTIFACT_FORCE_PATH_STYLE:-true}
+      ORIV_ARTIFACT_ACCESS_KEY_ID: ${ORIV_ARTIFACT_ACCESS_KEY_ID:?Set ORIV_ARTIFACT_ACCESS_KEY_ID}
+      ORIV_ARTIFACT_SECRET_ACCESS_KEY: ${ORIV_ARTIFACT_SECRET_ACCESS_KEY:?Set ORIV_ARTIFACT_SECRET_ACCESS_KEY}
+      ORIV_METRICS_TOKEN: ${ORIV_METRICS_TOKEN:?Set ORIV_METRICS_TOKEN}
+      AUTH_TRUST_PROXY: "true"
+      AUTH_RATE_LIMIT_FAIL_CLOSED: "true"
+    ports:
+      - "127.0.0.1:3001:3000"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2048M
+    networks:
+      - oriv_internal
+      - oriv_egress
+
+  app-2:
+    image: oriv-studio-app:${ORIV_IMAGE_TAG:?Set immutable ORIV_IMAGE_TAG}
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      ORIV_DEPLOYMENT_TOPOLOGY: multi-instance
+      ORIV_QUEUE_BACKEND: redis
+      ORIV_REDIS_URL: redis://:${ORIV_REDIS_PASSWORD}@redis:6379/0
+      ORIV_BULLMQ_PREFIX: oriv:builds
+      ORIV_COMPILER_ISOLATION_MODE: distributed-worker
+      ORIV_ARTIFACT_STORAGE_MODE: cloud
+      ORIV_ARTIFACT_CLOUD_PROVIDER: ${ORIV_ARTIFACT_CLOUD_PROVIDER:-s3}
+      ORIV_ARTIFACT_BUCKET: ${ORIV_ARTIFACT_BUCKET:?Set ORIV_ARTIFACT_BUCKET}
+      ORIV_ARTIFACT_REGION: ${ORIV_ARTIFACT_REGION:-us-east-1}
+      ORIV_ARTIFACT_ENDPOINT: ${ORIV_ARTIFACT_ENDPOINT:?Set ORIV_ARTIFACT_ENDPOINT}
+      ORIV_ARTIFACT_FORCE_PATH_STYLE: ${ORIV_ARTIFACT_FORCE_PATH_STYLE:-true}
+      ORIV_ARTIFACT_ACCESS_KEY_ID: ${ORIV_ARTIFACT_ACCESS_KEY_ID:?Set ORIV_ARTIFACT_ACCESS_KEY_ID}
+      ORIV_ARTIFACT_SECRET_ACCESS_KEY: ${ORIV_ARTIFACT_SECRET_ACCESS_KEY:?Set ORIV_ARTIFACT_SECRET_ACCESS_KEY}
+      ORIV_METRICS_TOKEN: ${ORIV_METRICS_TOKEN:?Set ORIV_METRICS_TOKEN}
+      AUTH_TRUST_PROXY: "true"
+      AUTH_RATE_LIMIT_FAIL_CLOSED: "true"
+    ports:
+      - "127.0.0.1:3002:3000"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2048M
+    networks:
+      - oriv_internal
+      - oriv_egress
+
+  # Dedicated compiler worker host agent (zero Docker socket; uses embedded bubblewrap + /opt/oriv-toolchain).
+  # IMPORTANT:
+  # - `local-isolated` inside an outer container requires host kernel + runtime support for unprivileged
+  #   user namespaces (`bwrap --unshare-all`). If blocked, the daemon FAILS CLOSED at startup.
+  # - For isolated Docker-in-VM worker hosts spawning ephemeral `oriv-compile-worker` containers instead
+  #   of bubblewrap, deploy with `deploy/docker-compose.worker-host.yml`.
+  compile-worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.worker-agent
+    image: oriv-compile-worker-agent:${ORIV_IMAGE_TAG:?Set immutable ORIV_IMAGE_TAG}
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      ORIV_DEPLOYMENT_TOPOLOGY: multi-instance
+      ORIV_QUEUE_BACKEND: redis
+      ORIV_REDIS_URL: redis://:${ORIV_REDIS_PASSWORD}@redis:6379/0
+      ORIV_BULLMQ_PREFIX: oriv:builds
+      ORIV_COMPILER_ISOLATION_MODE: local-isolated
+      ORIV_COMPILER_LOCAL_ISOLATION_VERIFIED: "1"
+      ORIV_TOOLCHAIN_ROOT: /opt/oriv-toolchain
+      ORIV_ARTIFACT_STORAGE_MODE: cloud
+      ORIV_ARTIFACT_CLOUD_PROVIDER: ${ORIV_ARTIFACT_CLOUD_PROVIDER:-s3}
+      ORIV_ARTIFACT_BUCKET: ${ORIV_ARTIFACT_BUCKET:?Set ORIV_ARTIFACT_BUCKET}
+      ORIV_ARTIFACT_REGION: ${ORIV_ARTIFACT_REGION:-us-east-1}
+      ORIV_ARTIFACT_ENDPOINT: ${ORIV_ARTIFACT_ENDPOINT:?Set ORIV_ARTIFACT_ENDPOINT}
+      ORIV_ARTIFACT_FORCE_PATH_STYLE: ${ORIV_ARTIFACT_FORCE_PATH_STYLE:-true}
+      ORIV_ARTIFACT_ACCESS_KEY_ID: ${ORIV_ARTIFACT_ACCESS_KEY_ID:?Set ORIV_ARTIFACT_ACCESS_KEY_ID}
+      ORIV_ARTIFACT_SECRET_ACCESS_KEY: ${ORIV_ARTIFACT_SECRET_ACCESS_KEY:?Set ORIV_ARTIFACT_SECRET_ACCESS_KEY}
+      ORIV_WORKER_HEALTH_HOST: 127.0.0.1
+      ORIV_WORKER_HEALTH_PORT: "9100"
+    tmpfs:
+      - /tmp:rw,nosuid,size=256m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2048M
+    networks:
+      - oriv_internal
+      - oriv_egress
+
+volumes:
+  redis_data:
+
+networks:
+  oriv_internal:
+    internal: true
+  oriv_egress:
+    driver: bridge

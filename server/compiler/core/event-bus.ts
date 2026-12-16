@@ -1,4 +1,5 @@
 import type { BuildStreamEvent } from '@/features/compiler/types/compiler.types';
+import { getSharedRedisQueueEngine } from '@/server/compiler/queue/redis-queue-engine';
 
 const MAX_EVENTS_PER_BUILD = 500;
 const MAX_TRACKED_BUILDS = 64;
@@ -10,6 +11,11 @@ interface BuildStreamChannel {
   events: BuildStreamEvent[];
   subscribers: Set<StreamSubscriber>;
   updatedAt: number;
+}
+
+function isRedisQueueMode(env: Record<string, string | undefined> = process.env): boolean {
+  const mode = env.ORIV_QUEUE_BACKEND?.trim().toLowerCase();
+  return mode === 'redis' || mode === 'bullmq';
 }
 
 class BuildEventBus {
@@ -72,11 +78,28 @@ class BuildEventBus {
     return event;
   }
 
+  async publishAsync(
+    buildId: string,
+    payload: Omit<BuildStreamEvent, 'seq' | 'buildId' | 'timestamp'>
+  ): Promise<BuildStreamEvent> {
+    if (isRedisQueueMode()) {
+      return getSharedRedisQueueEngine().publishEvent(buildId, payload);
+    }
+    return this.publish(buildId, payload);
+  }
+
   getEventsAfter(buildId: string, afterSeq = 0): BuildStreamEvent[] {
     const channel = this.channels.get(buildId);
     if (!channel) return [];
     if (afterSeq <= 0) return [...channel.events];
     return channel.events.filter((e) => e.seq > afterSeq);
+  }
+
+  async getEventsAfterAsync(buildId: string, afterSeq = 0): Promise<BuildStreamEvent[]> {
+    if (isRedisQueueMode()) {
+      return getSharedRedisQueueEngine().getEventsAfter(buildId, afterSeq);
+    }
+    return this.getEventsAfter(buildId, afterSeq);
   }
 
   subscribe(buildId: string, subscriber: StreamSubscriber): () => void {
@@ -87,6 +110,19 @@ class BuildEventBus {
       if (existing) {
         existing.subscribers.delete(subscriber);
       }
+    };
+  }
+
+  async subscribeAsync(
+    buildId: string,
+    subscriber: StreamSubscriber
+  ): Promise<() => Promise<void>> {
+    if (isRedisQueueMode()) {
+      return getSharedRedisQueueEngine().subscribeToBuildEvents(buildId, subscriber);
+    }
+    const unsub = this.subscribe(buildId, subscriber);
+    return async () => {
+      unsub();
     };
   }
 

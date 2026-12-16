@@ -26,6 +26,7 @@ const MAX_FILE_BYTES = 100 * 1024;
 const MAX_TOTAL_BYTES = 512 * 1024;
 const MAX_OUTPUT_BYTES = 256 * 1024;
 const MAX_OUTPUT_LINES = 1000;
+const MAX_OUTPUT_ARTIFACTS_TOTAL_BYTES = 16 * 1024 * 1024;
 
 const SAFE_PATH_RE =
   /^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+){0,3}\.(?:ino|cpp|c|h|hpp|txt|json)$/;
@@ -185,11 +186,12 @@ function killProcessGroup(pid, signal) {
 
 async function listRegularArtifacts(dirPath) {
   const results = [];
+  let totalBytes = 0;
   let entries = [];
   try {
     entries = await fs.readdir(dirPath, { withFileTypes: true });
   } catch {
-    return results;
+    return { files: results, totalBytes };
   }
   for (const entry of entries) {
     const full = path.join(dirPath, entry.name);
@@ -198,13 +200,55 @@ async function listRegularArtifacts(dirPath) {
       continue;
     }
     if (/\.(hex|elf|bin|map)$/i.test(entry.name)) {
+      totalBytes += lstat.size;
       results.push(entry.name);
     }
   }
-  return results;
+  return { files: results, totalBytes };
+}
+
+async function runHealthcheck() {
+  const cliBin = process.env.ARDUINO_CLI_BIN || '/opt/oriv-toolchain/bin/arduino-cli';
+  const toolchainRoot = process.env.ORIV_TOOLCHAIN_ROOT || '/opt/oriv-toolchain';
+  const manifestPath = path.join(toolchainRoot, 'manifest.json');
+  try {
+    const cliStat = await fs.stat(cliBin);
+    if (!cliStat.isFile()) {
+      throw new Error('arduino-cli missing');
+    }
+    const manifestRaw = await fs.readFile(manifestPath, 'utf8');
+    const manifest = JSON.parse(manifestRaw);
+    if (!Array.isArray(manifest.libraries) || manifest.libraries.length === 0) {
+      throw new Error('Trusted compiler manifest is empty or invalid');
+    }
+    const probeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'oriv-hc-'));
+    await fs.rm(probeDir, { recursive: true, force: true });
+    process.stdout.write(
+      JSON.stringify({
+        ok: true,
+        arduinoCli: cliBin,
+        manifestLibraries: manifest.libraries.length,
+        tmpDir: os.tmpdir(),
+      }) + '\n'
+    );
+    process.exit(0);
+  } catch (err) {
+    process.stderr.write(
+      JSON.stringify({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Worker healthcheck failed',
+      }) + '\n'
+    );
+    process.exit(1);
+  }
 }
 
 async function main() {
+  if (process.argv.includes('--healthcheck')) {
+    await runHealthcheck();
+    return;
+  }
+
   let tempRoot = null;
   let activeChildPid = null;
 
@@ -470,7 +514,21 @@ async function main() {
     }
 
     emit({ type: 'stage', stage: 'PACKAGING' });
-    const artifactFiles = await listRegularArtifacts(configuredOutputDir);
+    const artifactScan = await listRegularArtifacts(configuredOutputDir);
+    if (artifactScan.totalBytes > MAX_OUTPUT_ARTIFACTS_TOTAL_BYTES) {
+      emit({
+        type: 'result',
+        ok: false,
+        exitCode: 0,
+        timedOut: false,
+        resourceLimitExceeded: true,
+        outputDir: null,
+        artifactFiles: [],
+        failureCode: 'RESOURCE_LIMIT_EXCEEDED',
+        failureReason: 'Compiled firmware artifacts exceeded 16 MiB disk output limit.',
+      });
+      return;
+    }
 
     emit({
       type: 'result',
@@ -478,7 +536,7 @@ async function main() {
       exitCode: 0,
       timedOut: false,
       outputDir: configuredOutputDir,
-      artifactFiles,
+      artifactFiles: artifactScan.files,
     });
   } catch (err) {
     emit({

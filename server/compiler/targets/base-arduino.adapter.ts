@@ -379,6 +379,7 @@ export class BaseArduinoCompilerAdapter implements CompilerAdapter {
         candidateFiles: workerResult.artifactFiles,
         primaryExtension: this.config.primaryExtension,
         allowedExtensions: this.config.allowedExtensions,
+        storageAdapter: request.storageAdapter,
       });
 
       const primaryArtifact = artifacts.find(
@@ -420,35 +421,39 @@ export class BaseArduinoCompilerAdapter implements CompilerAdapter {
 
       // Store structured JSON build report alongside verified firmware binaries
       const durationMs = Date.now() - startedAt;
-      const reportArtifact = await storeBuildReportArtifact(request.buildId, {
-        schemaVersion: '1.0',
-        buildId: request.buildId,
-        projectId: request.projectId,
-        board: request.board,
-        fqbn: request.fqbn,
-        processorId: request.processorId,
-        mcu: request.mcu ?? boardMeta?.mcu ?? null,
-        clockFrequency: request.clockFrequency ?? boardMeta?.defaultClockFrequency ?? null,
-        flashSize: request.flashSize ?? boardMeta?.defaultFlashSize ?? null,
-        architecture: this.architecture,
-        toolchainVersion,
-        isolationProvider: workerResult.isolationProvider,
-        optimization: request.optimization,
-        buildFlags: request.buildFlags ?? [],
-        durationMs,
-        memoryUsage: memoryUsage ?? null,
-        resolvedLibraries: libResolution.resolved as ResolvedLibraryRecord[],
-        errorCount: diagnostics.filter((d) => d.severity === 'error').length,
-        warningCount: diagnostics.filter((d) => d.severity === 'warning').length,
-        artifacts: artifacts.map((a) => ({
-          fileName: a.fileName,
-          extension: a.extension,
-          sizeBytes: a.sizeBytes,
-          sha256: a.sha256,
-          isPrimary: a.isPrimary,
-        })),
-        generatedAt: new Date().toISOString(),
-      });
+      const reportArtifact = await storeBuildReportArtifact(
+        request.buildId,
+        {
+          schemaVersion: '1.0',
+          buildId: request.buildId,
+          projectId: request.projectId,
+          board: request.board,
+          fqbn: request.fqbn,
+          processorId: request.processorId,
+          mcu: request.mcu ?? boardMeta?.mcu ?? null,
+          clockFrequency: request.clockFrequency ?? boardMeta?.defaultClockFrequency ?? null,
+          flashSize: request.flashSize ?? boardMeta?.defaultFlashSize ?? null,
+          architecture: this.architecture,
+          toolchainVersion,
+          isolationProvider: workerResult.isolationProvider,
+          optimization: request.optimization,
+          buildFlags: request.buildFlags ?? [],
+          durationMs,
+          memoryUsage: memoryUsage ?? null,
+          resolvedLibraries: libResolution.resolved as ResolvedLibraryRecord[],
+          errorCount: diagnostics.filter((d) => d.severity === 'error').length,
+          warningCount: diagnostics.filter((d) => d.severity === 'warning').length,
+          artifacts: artifacts.map((a) => ({
+            fileName: a.fileName,
+            extension: a.extension,
+            sizeBytes: a.sizeBytes,
+            sha256: a.sha256,
+            isPrimary: a.isPrimary,
+          })),
+          generatedAt: new Date().toISOString(),
+        },
+        request.storageAdapter
+      );
 
       const allArtifacts = [...artifacts, reportArtifact];
       pushLog(

@@ -40,6 +40,13 @@ import {
   resolveBuildQueueBackendAdapter,
   type QueueMetricsSnapshot,
 } from '@/server/compiler/queue/queue-adapter';
+import {
+  createRedisFingerprint,
+  getSharedRedisQueueEngine,
+  resetSharedRedisQueueEngineForTesting,
+} from '@/server/compiler/queue/redis-queue-engine';
+import { logStructured, redactSensitiveString } from '@/server/observability/logger';
+import { metricsCollector } from '@/server/observability/metrics';
 
 const INITIAL_BUDGETS = computeArchitectureResourceBudgets();
 export const MAX_CONCURRENT_BUILDS = Math.max(
@@ -164,6 +171,12 @@ export function resetBuildQueueForTesting(): void {
   state.historyHydrated = true;
   state.isolationProviderOverride = null;
   getBuildEventBus().resetForTesting();
+  resetSharedRedisQueueEngineForTesting();
+}
+
+function isDistributedRedisMode(env: Record<string, string | undefined> = process.env): boolean {
+  const mode = env.ORIV_QUEUE_BACKEND?.trim().toLowerCase();
+  return mode === 'redis' || mode === 'bullmq';
 }
 
 function evictOldJobs(state: BuildQueueState): void {
@@ -217,6 +230,11 @@ export function reconcileStaleBuildJobs(nowMs = Date.now()): number {
         status: job.status,
         build: { ...job },
       });
+      metricsCollector.recordWorkerCrashRecovered(false, false);
+      metricsCollector.recordBuildTerminal({
+        lifecycleState: 'FAILED',
+        failureCode: 'WORKER_CRASH_RECOVERED',
+      });
       recovered += 1;
     }
   }
@@ -229,6 +247,21 @@ export function reconcileStaleBuildJobs(nowMs = Date.now()): number {
   }
 
   return recovered;
+}
+
+export async function reconcileDistributedStaleBuildJobs(nowMs = Date.now()): Promise<number> {
+  if (!isDistributedRedisMode()) {
+    return reconcileStaleBuildJobs(nowMs);
+  }
+  const queueBackend = resolveBuildQueueBackendAdapter();
+  const health = await queueBackend.probeHealth();
+  if (!health.ok) return 0;
+  try {
+    const res = await getSharedRedisQueueEngine().reconcileStaleJobs(nowMs, STALE_JOB_TIMEOUT_MS);
+    return res.recovered;
+  } catch {
+    return 0;
+  }
 }
 
 async function hydrateHistoryOnce(): Promise<void> {
@@ -409,6 +442,11 @@ async function executeQueuedTask(task: QueuedTask, job: BuildJobRecord): Promise
         status: job.status,
         build: { ...job },
       });
+      metricsCollector.recordBuildTerminal({
+        lifecycleState: job.lifecycleState,
+        durationMs: job.durationMs,
+        failureCode: job.failureCode,
+      });
     }
   } catch (err) {
     if (job.lifecycleState !== 'CANCELLED') {
@@ -429,6 +467,11 @@ async function executeQueuedTask(task: QueuedTask, job: BuildJobRecord): Promise
         lifecycleState: job.lifecycleState,
         status: job.status,
         build: { ...job },
+      });
+      metricsCollector.recordBuildTerminal({
+        lifecycleState: 'FAILED',
+        durationMs: job.durationMs,
+        failureCode: 'INTERNAL_COMPILER_ERROR',
       });
     }
   } finally {
@@ -463,11 +506,17 @@ async function executeQueuedTask(task: QueuedTask, job: BuildJobRecord): Promise
 export async function getCompilerEnvironmentStatus(
   userId?: string
 ): Promise<CompilerEnvironmentStatus> {
-  await hydrateHistoryOnce();
+  if (!isDistributedRedisMode()) {
+    await hydrateHistoryOnce();
+  }
   const state = getQueueState();
   const provider = getActiveCompilerIsolationProvider();
+  const distributedWorkerMode =
+    isDistributedRedisMode() &&
+    !state.isolationProviderOverride &&
+    process.env.ORIV_COMPILER_ISOLATION_MODE?.trim().toLowerCase() === 'distributed-worker';
 
-  const [cliVersion, avrProbe, esp32Probe, installedLibraries, isolation, esp32Provisioning] =
+  const [cliVersion, avrProbe, esp32Probe, installedLibraries, rawIsolation, esp32Provisioning] =
     await Promise.all([
       probeArduinoCliVersion(),
       avrAdapter.probe(),
@@ -476,6 +525,65 @@ export async function getCompilerEnvironmentStatus(
       provider.probeCapabilities(),
       evaluateEsp32ProvisioningPolicy(),
     ]);
+
+  let isolation = rawIsolation;
+  let activeJobs = userId
+    ? state.activeUserCounts.get(userId) ?? 0
+    : state.activeControllers.size;
+  let queuedJobs = userId
+    ? state.pendingQueue.filter((t) => t.userId === userId).length
+    : state.pendingQueue.length;
+
+  if (isDistributedRedisMode()) {
+    const queueBackend = resolveBuildQueueBackendAdapter();
+    const health = await queueBackend.probeHealth({ checkConnectivity: true });
+    if (health.ok) {
+      try {
+        const redisEngine = getSharedRedisQueueEngine();
+        const [metrics, workers, userQCount] = await Promise.all([
+          redisEngine.getMetricsSnapshot(),
+          redisEngine.listActiveWorkers(),
+          userId ? redisEngine.getUserQueuedCount(userId) : Promise.resolve(0),
+        ]);
+        activeJobs = userId
+          ? metrics.activeUserCounts[userId] ?? 0
+          : metrics.activeTotal;
+        queuedJobs = userId ? userQCount : metrics.queuedTotal;
+
+        if (distributedWorkerMode) {
+          const verifiedWorkers = workers.filter((w) => w.manifestVerified);
+          if (verifiedWorkers.length > 0) {
+            isolation = {
+              available: true,
+              providerId: verifiedWorkers[0].providerId,
+              mode: 'container',
+              runtimeBinary: 'docker',
+              verifiedIsolation: true,
+              networkIsolated: true,
+              filesystemIsolated: true,
+              resourceLimitsEnforced: true,
+              reason: `${verifiedWorkers.length} verified compiler worker(s) online in Redis fleet.`,
+            };
+          } else {
+            isolation = {
+              available: false,
+              providerId: 'distributed-worker-fleet',
+              mode: 'disabled',
+              runtimeBinary: null,
+              verifiedIsolation: false,
+              networkIsolated: false,
+              filesystemIsolated: false,
+              resourceLimitsEnforced: false,
+              reason:
+                'No verified compiler worker is currently online in the distributed Redis worker fleet.',
+            };
+          }
+        }
+      } catch {
+        // Keep fail-closed status if Redis metrics fetch fails
+      }
+    }
+  }
 
   const boards: BoardToolchainAvailability[] = ALL_SUPPORTED_COMPILER_BOARDS.map((boardKey) => {
     const spec = SUPPORTED_BOARD_TOOLCHAINS[boardKey];
@@ -503,14 +611,6 @@ export async function getCompilerEnvironmentStatus(
       flashModeOptions: spec.flashModeOptions,
     };
   });
-
-  // Scope exposed active/queued metrics to caller when userId is provided (zero cross-user leakage)
-  const activeJobs = userId
-    ? state.activeUserCounts.get(userId) ?? 0
-    : state.activeControllers.size;
-  const queuedJobs = userId
-    ? state.pendingQueue.filter((t) => t.userId === userId).length
-    : state.pendingQueue.length;
 
   const workerIsolationMode: CompilerEnvironmentStatus['workerIsolationMode'] =
     isolation.mode === 'container'
@@ -541,8 +641,21 @@ export async function enqueueBuildJob(
   | { ok: true; job: BuildJobRecord; deduplicated?: boolean }
   | { ok: false; status: number; error: string; code: string }
 > {
-  await hydrateHistoryOnce();
-  reconcileStaleBuildJobs();
+  const redisMode = isDistributedRedisMode();
+  const topology = process.env.ORIV_DEPLOYMENT_TOPOLOGY?.trim().toLowerCase();
+  if (topology === 'multi-instance' && !redisMode) {
+    return {
+      ok: false,
+      status: 503,
+      code: 'QUEUE_BACKEND_UNCONFIGURED',
+      error:
+        'Multi-instance production topology requires ORIV_QUEUE_BACKEND=redis; silent fallback to process-local queue is prohibited.',
+    };
+  }
+  if (!redisMode) {
+    await hydrateHistoryOnce();
+    reconcileStaleBuildJobs();
+  }
   const state = getQueueState();
 
   const boardValidation = validateBoardBuildConfiguration({
@@ -574,6 +687,154 @@ export async function enqueueBuildJob(
     };
   }
 
+  // 0. Queue backend readiness check (fail closed if Redis mode requested without REDIS_URL or unreachable)
+  const queueBackend = resolveBuildQueueBackendAdapter();
+  const queueHealth = await queueBackend.probeHealth({ checkConnectivity: redisMode });
+  if (!queueHealth.ok) {
+    const specMissing = redisMode && !(process.env.ORIV_REDIS_URL?.trim() || process.env.REDIS_URL?.trim());
+    return {
+      ok: false,
+      status: 503,
+      code: specMissing ? 'QUEUE_BACKEND_UNCONFIGURED' : 'QUEUE_BACKEND_UNAVAILABLE',
+      error: queueHealth.reason,
+    };
+  }
+
+  if (redisMode) {
+    const redisEngine = getSharedRedisQueueEngine();
+    const provider = getActiveCompilerIsolationProvider();
+    let isolationProviderId = provider.providerId;
+
+    const distributedWorkerMode =
+      !state.isolationProviderOverride &&
+      process.env.ORIV_COMPILER_ISOLATION_MODE?.trim().toLowerCase() === 'distributed-worker';
+
+    if (distributedWorkerMode) {
+      const workers = await redisEngine.listActiveWorkers();
+      const eligible = workers.filter(
+        (w) =>
+          w.manifestVerified &&
+          w.architectures.includes(config.toolchain.architecture as 'avr' | 'esp32')
+      );
+      if (eligible.length === 0) {
+        return {
+          ok: false,
+          status: 503,
+          code: 'COMPILER_ISOLATION_UNAVAILABLE',
+          error:
+            'No verified isolated compiler worker is currently online for this target architecture.',
+        };
+      }
+      isolationProviderId = eligible[0].providerId;
+    } else {
+      const isolationCaps = await provider.probeCapabilities();
+      if (!isolationCaps.available || !isolationCaps.verifiedIsolation) {
+        return {
+          ok: false,
+          status: 503,
+          code: 'COMPILER_ISOLATION_UNAVAILABLE',
+          error: isolationCaps.reason,
+        };
+      }
+      isolationProviderId = isolationCaps.providerId;
+    }
+
+    await redisEngine.reconcileStaleJobs(Date.now(), STALE_JOB_TIMEOUT_MS).catch(() => {});
+
+    const buildId = `bld_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const fingerprint = createRedisFingerprint(input);
+
+    const job: BuildJobRecord = {
+      buildId,
+      projectId: input.projectId,
+      userId,
+      board: config.board,
+      fqbn: config.fqbn,
+      processorId: config.processorId,
+      mcu: config.mcu,
+      clockFrequency: config.clockFrequency,
+      flashSize: config.flashSize,
+      flashMode: config.flashMode,
+      architecture: config.toolchain.architecture,
+      toolchainVersion: `${config.toolchain.platformId}@${config.toolchain.pinnedCoreVersion}`,
+      status: 'queued',
+      lifecycleState: 'QUEUED',
+      durationMs: 0,
+      errorCount: 0,
+      warningCount: 0,
+      diagnostics: [],
+      artifacts: [],
+      libraries: input.libraries ?? [],
+      logs: [
+        `[queue] Enqueued build ${buildId} in distributed Redis queue for ${config.toolchain.displayName} (${config.fqbn}, MCU: ${config.mcu}, isolation: ${isolationProviderId})`,
+      ],
+      idempotencyKey: input.idempotencyKey,
+      isolationProvider: isolationProviderId,
+      reportAvailable: false,
+      createdAt: nowIso,
+    };
+
+    try {
+      const outcome = await redisEngine.enqueue({
+        job,
+        payload: {
+          buildId,
+          userId,
+          input,
+          fqbn: config.fqbn,
+          processorId: config.processorId,
+          mcu: config.mcu,
+          clockFrequency: config.clockFrequency,
+          flashSize: config.flashSize,
+          flashMode: config.flashMode,
+          architecture: config.toolchain.architecture as 'avr' | 'esp32',
+          attempts: 0,
+          maxAttempts: MAX_WORKER_RETRY_ATTEMPTS,
+          enqueuedAtMs: nowMs,
+        },
+        fingerprint,
+        idempotencyKey: input.idempotencyKey,
+        rateLimitWindowMs: RATE_LIMIT_WINDOW_MS,
+        rateLimitMaxBuilds: RATE_LIMIT_MAX_BUILDS,
+        maxQueuedGlobal: MAX_QUEUED_BUILDS,
+        maxUserQueued: MAX_USER_QUEUED_BUILDS,
+        idempotencyTtlSec: Math.ceil(IDEMPOTENCY_TTL_MS / 1000),
+        jobTtlSec: 21600,
+        nowMs,
+      });
+
+      if (!outcome.ok) {
+        return {
+          ok: false,
+          status: outcome.status,
+          code: outcome.code,
+          error: outcome.error,
+        };
+      }
+
+      logStructured('info', 'build.enqueued', 'Firmware build enqueued in distributed Redis queue', {
+        buildId: outcome.job.buildId,
+        userId,
+        architecture: outcome.job.architecture,
+        deduplicated: outcome.deduplicated,
+      });
+
+      return { ok: true, job: outcome.job, deduplicated: outcome.deduplicated };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 503,
+        code: 'QUEUE_BACKEND_UNAVAILABLE',
+        error:
+          err instanceof Error
+            ? `Redis distributed queue operation failed: ${redactSensitiveString(err.message)}`
+            : 'Redis distributed queue operation failed.',
+      };
+    }
+  }
+
   // Idempotency key deduplication
   if (input.idempotencyKey) {
     const scopedKey = `${userId}:${input.projectId}:${input.idempotencyKey}`;
@@ -595,18 +856,6 @@ export async function enqueueBuildJob(
     if (existingActiveJob && !isTerminalLifecycleState(existingActiveJob.lifecycleState)) {
       return { ok: true, job: existingActiveJob, deduplicated: true };
     }
-  }
-
-  // 0. Queue backend readiness check (fail closed if Redis mode requested without REDIS_URL)
-  const queueBackend = resolveBuildQueueBackendAdapter();
-  const queueHealth = await queueBackend.probeHealth();
-  if (!queueHealth.ok) {
-    return {
-      ok: false,
-      status: 503,
-      code: 'QUEUE_BACKEND_UNCONFIGURED',
-      error: queueHealth.reason,
-    };
   }
 
   // 1. Fail-closed isolation check BEFORE queuing
@@ -705,6 +954,7 @@ export async function enqueueBuildJob(
       createdAt: Date.now(),
     });
   }
+  metricsCollector.recordBuildEnqueued(job.architecture, false);
 
   const bus = getBuildEventBus();
   bus.publish(buildId, {
@@ -739,6 +989,18 @@ export async function enqueueBuildJob(
 }
 
 export async function getBuildJobById(buildId: string): Promise<BuildJobRecord | null> {
+  if (isDistributedRedisMode()) {
+    const queueBackend = resolveBuildQueueBackendAdapter();
+    const health = await queueBackend.probeHealth();
+    if (!health.ok) return null;
+    try {
+      const engine = getSharedRedisQueueEngine();
+      await engine.reconcileStaleJobs(Date.now(), STALE_JOB_TIMEOUT_MS).catch(() => {});
+      return await engine.getJob(buildId);
+    } catch {
+      return null;
+    }
+  }
   await hydrateHistoryOnce();
   reconcileStaleBuildJobs();
   return getQueueState().jobs.get(buildId) ?? null;
@@ -751,6 +1013,24 @@ export async function cancelBuildJob(
   | { ok: true; job: BuildJobRecord }
   | { ok: false; status: number; error: string }
 > {
+  if (isDistributedRedisMode()) {
+    const queueBackend = resolveBuildQueueBackendAdapter();
+    const health = await queueBackend.probeHealth({ checkConnectivity: true });
+    if (!health.ok) {
+      return { ok: false, status: 503, error: health.reason };
+    }
+    const res = await getSharedRedisQueueEngine().cancelJob(buildId, userId);
+    if (!res.ok) return res;
+    if (!res.alreadyTerminal) {
+      await persistBuildJobToFirestore(res.job);
+      logStructured('info', 'build.cancelled', 'Distributed build cancelled by user', {
+        buildId,
+        userId,
+      });
+    }
+    return { ok: true, job: res.job };
+  }
+
   await hydrateHistoryOnce();
   const state = getQueueState();
   const job = state.jobs.get(buildId);
@@ -797,6 +1077,10 @@ export async function cancelBuildJob(
     status: 'cancelled',
     build: { ...job },
   });
+  metricsCollector.recordBuildTerminal({
+    lifecycleState: 'CANCELLED',
+    failureCode: 'BUILD_CANCELLED',
+  });
 
   await saveHistoryCacheToDisk(Array.from(state.jobs.values()));
   await persistBuildJobToFirestore(job);
@@ -809,15 +1093,34 @@ export async function listUserBuildHistory(
   projectId?: string,
   limit = 25
 ): Promise<BuildJobRecord[]> {
-  await hydrateHistoryOnce();
-  reconcileStaleBuildJobs();
   const safeLimit = Math.max(1, Math.min(50, limit));
   const merged = new Map<string, BuildJobRecord>();
 
-  for (const job of getQueueState().jobs.values()) {
-    if (job.userId !== userId) continue;
-    if (projectId && job.projectId !== projectId) continue;
-    merged.set(job.buildId, job);
+  if (isDistributedRedisMode()) {
+    const queueBackend = resolveBuildQueueBackendAdapter();
+    const health = await queueBackend.probeHealth();
+    if (health.ok) {
+      try {
+        const redisBuilds = await getSharedRedisQueueEngine().listUserBuilds(
+          userId,
+          projectId,
+          safeLimit
+        );
+        for (const job of redisBuilds) {
+          merged.set(job.buildId, job);
+        }
+      } catch {
+        // Fall through to Firestore history read if available
+      }
+    }
+  } else {
+    await hydrateHistoryOnce();
+    reconcileStaleBuildJobs();
+    for (const job of getQueueState().jobs.values()) {
+      if (job.userId !== userId) continue;
+      if (projectId && job.projectId !== projectId) continue;
+      merged.set(job.buildId, job);
+    }
   }
 
   const firestoreBuilds = await readFirestoreBuildHistory(userId, projectId, safeLimit);
@@ -835,20 +1138,48 @@ export async function listUserBuildHistory(
 export async function getBuildQueueMetrics(): Promise<QueueMetricsSnapshot> {
   const state = getQueueState();
   const backend = resolveBuildQueueBackendAdapter();
-  const health = await backend.probeHealth();
+  const redisMode = isDistributedRedisMode();
+  const health = await backend.probeHealth({ checkConnectivity: redisMode });
+
+  if (redisMode && health.ok) {
+    try {
+      const m = await getSharedRedisQueueEngine().getMetricsSnapshot();
+      return {
+        backend: backend.backendId,
+        distributed: backend.distributed,
+        persistent: backend.persistent,
+        activeTotal: m.activeTotal,
+        queuedTotal: m.queuedTotal,
+        dlqTotal: m.dlqTotal,
+        activeByArchitecture: m.activeByArchitecture,
+        maxConcurrentGlobal: MAX_CONCURRENT_BUILDS,
+        maxQueuedGlobal: MAX_QUEUED_BUILDS,
+        maxUserConcurrent: MAX_USER_CONCURRENT_BUILDS,
+        maxUserQueued: MAX_USER_QUEUED_BUILDS,
+        retryMaxAttempts: MAX_WORKER_RETRY_ATTEMPTS,
+        backpressureActive: m.queuedTotal >= MAX_QUEUED_BUILDS,
+        redisConfigured: true,
+        redisLatencyMs: m.redisLatencyMs,
+        note: health.reason,
+      };
+    } catch {
+      // Fall through to degraded snapshot reporting redisConfigured: false
+    }
+  }
+
   return {
     backend: backend.backendId,
     distributed: backend.distributed,
     persistent: backend.persistent,
-    activeTotal: state.activeControllers.size,
-    queuedTotal: state.pendingQueue.length,
-    activeByArchitecture: Object.fromEntries(state.activeArchitectureCounts.entries()),
+    activeTotal: redisMode ? 0 : state.activeControllers.size,
+    queuedTotal: redisMode ? 0 : state.pendingQueue.length,
+    activeByArchitecture: redisMode ? {} : Object.fromEntries(state.activeArchitectureCounts.entries()),
     maxConcurrentGlobal: MAX_CONCURRENT_BUILDS,
     maxQueuedGlobal: MAX_QUEUED_BUILDS,
     maxUserConcurrent: MAX_USER_CONCURRENT_BUILDS,
     maxUserQueued: MAX_USER_QUEUED_BUILDS,
     retryMaxAttempts: MAX_WORKER_RETRY_ATTEMPTS,
-    backpressureActive: state.pendingQueue.length >= MAX_QUEUED_BUILDS,
+    backpressureActive: !redisMode && state.pendingQueue.length >= MAX_QUEUED_BUILDS,
     redisConfigured: backend.backendId === 'redis-bullmq' && health.ok,
     note: health.reason,
   };

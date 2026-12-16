@@ -1,0 +1,182 @@
+# ORI V STUDIO — Isolated Staging Topology Manifest
+#
+# Strict isolation from production:
+# - Separate staging Redis instance (`staging-redis`) & key prefix (`oriv:staging:builds`)
+# - Separate staging private artifact bucket (`ORIV_STAGING_ARTIFACT_BUCKET`)
+# - Separate staging secrets, metrics token, and worker environment
+# - Immutable image tag (`ORIV_STAGING_IMAGE_TAG=sha-...`); zero Docker socket on app replicas
+
+services:
+  staging-redis:
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --requirepass
+      - ${ORIV_STAGING_REDIS_PASSWORD:?Set ORIV_STAGING_REDIS_PASSWORD}
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - noeviction
+    ports:
+      - "127.0.0.1:6389:6379"
+    volumes:
+      - staging_redis_data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$ORIV_STAGING_REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - oriv_staging_internal
+
+  staging-app-1:
+    image: oriv-studio-app:${ORIV_STAGING_IMAGE_TAG:?Set immutable ORIV_STAGING_IMAGE_TAG}
+    restart: unless-stopped
+    depends_on:
+      staging-redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      APP_URL: ${STAGING_APP_URL:-http://127.0.0.1:3101}
+      ORIV_DEPLOYMENT_TOPOLOGY: multi-instance
+      ORIV_QUEUE_BACKEND: redis
+      ORIV_REDIS_URL: redis://:${ORIV_STAGING_REDIS_PASSWORD}@staging-redis:6379/1
+      ORIV_BULLMQ_PREFIX: oriv:staging:builds
+      ORIV_COMPILER_ISOLATION_MODE: distributed-worker
+      ORIV_ARTIFACT_STORAGE_MODE: cloud
+      ORIV_ARTIFACT_CLOUD_PROVIDER: ${ORIV_STAGING_ARTIFACT_CLOUD_PROVIDER:-s3}
+      ORIV_ARTIFACT_BUCKET: ${ORIV_STAGING_ARTIFACT_BUCKET:?Set ORIV_STAGING_ARTIFACT_BUCKET}
+      ORIV_ARTIFACT_PREFIX: staging-firmware-artifacts
+      ORIV_ARTIFACT_REGION: ${ORIV_STAGING_ARTIFACT_REGION:-us-east-1}
+      ORIV_ARTIFACT_ENDPOINT: ${ORIV_STAGING_ARTIFACT_ENDPOINT:?Set ORIV_STAGING_ARTIFACT_ENDPOINT}
+      ORIV_ARTIFACT_FORCE_PATH_STYLE: ${ORIV_STAGING_ARTIFACT_FORCE_PATH_STYLE:-true}
+      ORIV_ARTIFACT_ACCESS_KEY_ID: ${ORIV_STAGING_ARTIFACT_ACCESS_KEY_ID:?Set ORIV_STAGING_ARTIFACT_ACCESS_KEY_ID}
+      ORIV_ARTIFACT_SECRET_ACCESS_KEY: ${ORIV_STAGING_ARTIFACT_SECRET_ACCESS_KEY:?Set ORIV_STAGING_ARTIFACT_SECRET_ACCESS_KEY}
+      ORIV_METRICS_TOKEN: ${ORIV_STAGING_METRICS_TOKEN:?Set ORIV_STAGING_METRICS_TOKEN}
+      AUTH_TRUST_PROXY: "true"
+      AUTH_RATE_LIMIT_FAIL_CLOSED: "true"
+    ports:
+      - "127.0.0.1:3101:3000"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 1536M
+    networks:
+      - oriv_staging_internal
+      - oriv_staging_egress
+
+  staging-app-2:
+    image: oriv-studio-app:${ORIV_STAGING_IMAGE_TAG:?Set immutable ORIV_STAGING_IMAGE_TAG}
+    restart: unless-stopped
+    depends_on:
+      staging-redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      APP_URL: ${STAGING_APP_URL:-http://127.0.0.1:3101}
+      ORIV_DEPLOYMENT_TOPOLOGY: multi-instance
+      ORIV_QUEUE_BACKEND: redis
+      ORIV_REDIS_URL: redis://:${ORIV_STAGING_REDIS_PASSWORD}@staging-redis:6379/1
+      ORIV_BULLMQ_PREFIX: oriv:staging:builds
+      ORIV_COMPILER_ISOLATION_MODE: distributed-worker
+      ORIV_ARTIFACT_STORAGE_MODE: cloud
+      ORIV_ARTIFACT_CLOUD_PROVIDER: ${ORIV_STAGING_ARTIFACT_CLOUD_PROVIDER:-s3}
+      ORIV_ARTIFACT_BUCKET: ${ORIV_STAGING_ARTIFACT_BUCKET:?Set ORIV_STAGING_ARTIFACT_BUCKET}
+      ORIV_ARTIFACT_PREFIX: staging-firmware-artifacts
+      ORIV_ARTIFACT_REGION: ${ORIV_STAGING_ARTIFACT_REGION:-us-east-1}
+      ORIV_ARTIFACT_ENDPOINT: ${ORIV_STAGING_ARTIFACT_ENDPOINT:?Set ORIV_STAGING_ARTIFACT_ENDPOINT}
+      ORIV_ARTIFACT_FORCE_PATH_STYLE: ${ORIV_STAGING_ARTIFACT_FORCE_PATH_STYLE:-true}
+      ORIV_ARTIFACT_ACCESS_KEY_ID: ${ORIV_STAGING_ARTIFACT_ACCESS_KEY_ID:?Set ORIV_STAGING_ARTIFACT_ACCESS_KEY_ID}
+      ORIV_ARTIFACT_SECRET_ACCESS_KEY: ${ORIV_STAGING_ARTIFACT_SECRET_ACCESS_KEY:?Set ORIV_STAGING_ARTIFACT_SECRET_ACCESS_KEY}
+      ORIV_METRICS_TOKEN: ${ORIV_STAGING_METRICS_TOKEN:?Set ORIV_STAGING_METRICS_TOKEN}
+      AUTH_TRUST_PROXY: "true"
+      AUTH_RATE_LIMIT_FAIL_CLOSED: "true"
+    ports:
+      - "127.0.0.1:3102:3000"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 1536M
+    networks:
+      - oriv_staging_internal
+      - oriv_staging_egress
+
+  staging-compile-worker:
+    image: oriv-compile-worker-agent:${ORIV_STAGING_IMAGE_TAG:?Set immutable ORIV_STAGING_IMAGE_TAG}
+    restart: unless-stopped
+    depends_on:
+      staging-redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      ORIV_DEPLOYMENT_TOPOLOGY: multi-instance
+      ORIV_QUEUE_BACKEND: redis
+      ORIV_REDIS_URL: redis://:${ORIV_STAGING_REDIS_PASSWORD}@staging-redis:6379/1
+      ORIV_BULLMQ_PREFIX: oriv:staging:builds
+      ORIV_COMPILER_ISOLATION_MODE: container
+      ORIV_COMPILER_CONTAINER_RUNTIME: docker
+      ORIV_COMPILER_WORKER_IMAGE: ${ORIV_STAGING_COMPILER_WORKER_IMAGE:?Set immutable ORIV_STAGING_COMPILER_WORKER_IMAGE}
+      ORIV_COMPILER_WORKER_DIGEST: ${ORIV_STAGING_COMPILER_WORKER_DIGEST:?Set pinned sha256 worker digest}
+      ORIV_ARTIFACT_STORAGE_MODE: cloud
+      ORIV_ARTIFACT_CLOUD_PROVIDER: ${ORIV_STAGING_ARTIFACT_CLOUD_PROVIDER:-s3}
+      ORIV_ARTIFACT_BUCKET: ${ORIV_STAGING_ARTIFACT_BUCKET:?Set ORIV_STAGING_ARTIFACT_BUCKET}
+      ORIV_ARTIFACT_PREFIX: staging-firmware-artifacts
+      ORIV_ARTIFACT_REGION: ${ORIV_STAGING_ARTIFACT_REGION:-us-east-1}
+      ORIV_ARTIFACT_ENDPOINT: ${ORIV_STAGING_ARTIFACT_ENDPOINT:?Set ORIV_STAGING_ARTIFACT_ENDPOINT}
+      ORIV_ARTIFACT_FORCE_PATH_STYLE: ${ORIV_STAGING_ARTIFACT_FORCE_PATH_STYLE:-true}
+      ORIV_ARTIFACT_ACCESS_KEY_ID: ${ORIV_STAGING_ARTIFACT_ACCESS_KEY_ID:?Set ORIV_STAGING_ARTIFACT_ACCESS_KEY_ID}
+      ORIV_ARTIFACT_SECRET_ACCESS_KEY: ${ORIV_STAGING_ARTIFACT_SECRET_ACCESS_KEY:?Set ORIV_STAGING_ARTIFACT_SECRET_ACCESS_KEY}
+      ORIV_WORKER_HEALTH_HOST: 127.0.0.1
+      ORIV_WORKER_HEALTH_PORT: "9101"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,size=256m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2048M
+    networks:
+      - oriv_staging_internal
+      - oriv_staging_egress
+
+volumes:
+  staging_redis_data:
+
+networks:
+  oriv_staging_internal:
+    internal: true
+  oriv_staging_egress:
+    driver: bridge

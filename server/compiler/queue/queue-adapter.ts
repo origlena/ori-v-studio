@@ -1,5 +1,6 @@
 import os from 'node:os';
 import type { CompilerArchitecture } from '@/features/compiler/types/compiler.types';
+import { getSharedRedisQueueEngine } from './redis-queue-engine';
 
 export interface ArchitectureResourceBudget {
   architecture: Exclude<CompilerArchitecture, 'unsupported'>;
@@ -64,6 +65,7 @@ export interface QueueMetricsSnapshot {
   persistent: boolean;
   activeTotal: number;
   queuedTotal: number;
+  dlqTotal?: number;
   activeByArchitecture: Record<string, number>;
   maxConcurrentGlobal: number;
   maxQueuedGlobal: number;
@@ -72,6 +74,7 @@ export interface QueueMetricsSnapshot {
   retryMaxAttempts: number;
   backpressureActive: boolean;
   redisConfigured: boolean;
+  redisLatencyMs?: number;
   note: string;
 }
 
@@ -79,7 +82,11 @@ export interface BuildQueueBackendAdapter {
   readonly backendId: 'redis-bullmq' | 'in-memory-local';
   readonly distributed: boolean;
   readonly persistent: boolean;
-  probeHealth(): Promise<{ ok: boolean; reason: string }>;
+  probeHealth(options?: { checkConnectivity?: boolean }): Promise<{
+    ok: boolean;
+    reason: string;
+    latencyMs?: number;
+  }>;
 }
 
 /**
@@ -91,35 +98,43 @@ export class InMemoryQueueBackendAdapter implements BuildQueueBackendAdapter {
   readonly distributed = false;
   readonly persistent = false;
 
-  async probeHealth(): Promise<{ ok: boolean; reason: string }> {
+  async probeHealth(): Promise<{ ok: boolean; reason: string; latencyMs?: number }> {
     return {
       ok: true,
       reason:
-        'Using single-instance in-memory build queue (non-distributed, non-persistent across restarts). Configure ORIV_QUEUE_BACKEND=redis + ORIV_REDIS_URL for multi-instance BullMQ.',
+        'Using single-instance in-memory build queue (non-distributed, non-persistent across restarts). Configure ORIV_QUEUE_BACKEND=redis + ORIV_REDIS_URL for multi-instance Redis queue.',
     };
   }
 }
 
 /**
  * Redis / BullMQ distributed queue adapter boundary.
- * Fails closed if enabled (`ORIV_QUEUE_BACKEND=redis`) without valid `ORIV_REDIS_URL` / `REDIS_URL`.
+ * Fails closed if enabled (`ORIV_QUEUE_BACKEND=redis`) without valid `ORIV_REDIS_URL` / `REDIS_URL`,
+ * or if `checkConnectivity: true` and Redis PING fails.
  */
 export class RedisQueueBackendAdapter implements BuildQueueBackendAdapter {
   readonly backendId = 'redis-bullmq' as const;
   readonly distributed = true;
   readonly persistent = true;
 
+  private readonly env: Record<string, string | undefined>;
   private readonly redisUrl: string | undefined;
   private readonly queuePrefix: string;
 
   constructor(env: Record<string, string | undefined> = process.env) {
+    this.env = env;
     this.redisUrl = env.ORIV_REDIS_URL?.trim() || env.REDIS_URL?.trim();
     this.queuePrefix = env.ORIV_BULLMQ_PREFIX?.trim() || 'oriv:builds';
   }
 
-  getConnectionSpec(): { configured: boolean; prefix: string; sanitizedEndpoint: string | null } {
+  getConnectionSpec(): {
+    configured: boolean;
+    prefix: string;
+    sanitizedEndpoint: string | null;
+    tlsEnabled: boolean;
+  } {
     if (!this.redisUrl) {
-      return { configured: false, prefix: this.queuePrefix, sanitizedEndpoint: null };
+      return { configured: false, prefix: this.queuePrefix, sanitizedEndpoint: null, tlsEnabled: false };
     }
     try {
       const parsed = new URL(this.redisUrl);
@@ -127,13 +142,18 @@ export class RedisQueueBackendAdapter implements BuildQueueBackendAdapter {
         configured: parsed.protocol === 'redis:' || parsed.protocol === 'rediss:',
         prefix: this.queuePrefix,
         sanitizedEndpoint: `${parsed.protocol}//${parsed.hostname}:${parsed.port || '6379'}`,
+        tlsEnabled: parsed.protocol === 'rediss:',
       };
     } catch {
-      return { configured: false, prefix: this.queuePrefix, sanitizedEndpoint: null };
+      return { configured: false, prefix: this.queuePrefix, sanitizedEndpoint: null, tlsEnabled: false };
     }
   }
 
-  async probeHealth(): Promise<{ ok: boolean; reason: string }> {
+  async probeHealth(options?: { checkConnectivity?: boolean }): Promise<{
+    ok: boolean;
+    reason: string;
+    latencyMs?: number;
+  }> {
     const spec = this.getConnectionSpec();
     if (!spec.configured) {
       return {
@@ -142,6 +162,30 @@ export class RedisQueueBackendAdapter implements BuildQueueBackendAdapter {
           'ORIV_QUEUE_BACKEND=redis is enabled, but ORIV_REDIS_URL / REDIS_URL is missing or invalid. Refusing to pretend an in-memory queue is distributed.',
       };
     }
+
+    if (options?.checkConnectivity) {
+      const engine =
+        this.env === process.env
+          ? getSharedRedisQueueEngine(this.env)
+          : new (await import('./redis-queue-engine')).RedisDistributedQueueEngine(this.env);
+      const ping = await engine.ping();
+      if (this.env !== process.env) {
+        await engine.close().catch(() => {});
+      }
+      if (!ping.ok) {
+        return {
+          ok: false,
+          latencyMs: ping.latencyMs,
+          reason: `Redis endpoint ${spec.sanitizedEndpoint} is unreachable: ${ping.reason || 'PING failed'}`,
+        };
+      }
+      return {
+        ok: true,
+        latencyMs: ping.latencyMs,
+        reason: `Redis distributed queue reachable (${spec.sanitizedEndpoint}, prefix=${spec.prefix}, tls=${spec.tlsEnabled}, ping=${ping.latencyMs}ms).`,
+      };
+    }
+
     return {
       ok: true,
       reason: `Redis queue endpoint configured (${spec.sanitizedEndpoint}, prefix=${spec.prefix}).`,

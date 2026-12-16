@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getBuildJobById } from '@/server/compiler/build-queue';
 import {
   buildArtifactManifest,
+  getVerifiedArtifactSignedUrl,
   readVerifiedBuildArtifact,
 } from '@/server/compiler/artifacts/artifact-manager';
 import { resolveBuildCallerStrict } from '@/server/compiler/build-auth';
@@ -80,6 +81,40 @@ export async function GET(
     return NextResponse.json(
       { error: 'Requested artifact file is not associated with this build.', code: 'NOT_FOUND' },
       { status: 404, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  if (req.nextUrl.searchParams.get('signedUrl') === '1') {
+    const ttlRaw = req.nextUrl.searchParams.get('expiresInSec');
+    const ttlSec = ttlRaw ? Number.parseInt(ttlRaw, 10) : undefined;
+    const signedRes = await getVerifiedArtifactSignedUrl({
+      buildId: job.buildId,
+      fileName: targetMeta.fileName,
+      expectedSha256: targetMeta.sha256,
+      expiresInSeconds: Number.isFinite(ttlSec) ? ttlSec : undefined,
+    });
+    if (!signedRes.ok) {
+      const status =
+        signedRes.code === 'INTEGRITY_MISMATCH'
+          ? 409
+          : signedRes.code === 'INVALID_REQUEST' || signedRes.code === 'UNSUPPORTED'
+          ? 400
+          : 404;
+      return NextResponse.json(
+        { error: signedRes.error, code: signedRes.code },
+        { status, headers: NO_STORE_HEADERS }
+      );
+    }
+    return NextResponse.json(
+      {
+        signedUrl: signedRes.url,
+        fileName: targetMeta.fileName,
+        sha256: targetMeta.sha256,
+        sizeBytes: targetMeta.sizeBytes,
+        contentType: signedRes.contentType,
+        expiresInSeconds: signedRes.expiresInSeconds,
+      },
+      { status: 200, headers: NO_STORE_HEADERS }
     );
   }
 

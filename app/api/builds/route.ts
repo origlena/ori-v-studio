@@ -10,6 +10,7 @@ import {
   resolveBuildCallerStrict,
   verifyProjectOwnershipForBuild,
 } from '@/server/compiler/build-auth';
+import { redactSensitiveString } from '@/server/observability/logger';
 
 export const runtime = 'nodejs';
 
@@ -39,10 +40,13 @@ export async function GET(req: NextRequest) {
     ]);
     return NextResponse.json({ environment, queueMetrics }, { headers: NO_STORE_HEADERS });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to probe compiler environment.' },
-      { status: 500, headers: NO_STORE_HEADERS }
-    );
+    const safeMsg =
+      process.env.NODE_ENV === 'production'
+        ? 'Failed to probe compiler environment.'
+        : err instanceof Error
+        ? redactSensitiveString(err.message)
+        : 'Failed to probe compiler environment.';
+    return NextResponse.json({ error: safeMsg }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }
 

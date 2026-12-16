@@ -12,7 +12,11 @@
 # Build AVR + Targeted Classic ESP32 worker (CI / dedicated build host >= 4 GiB RAM):
 #   docker build -f workers/compile-worker/Dockerfile --build-arg INSTALL_ESP32_CLASSIC=true -t oriv-compile-worker:latest .
 
-FROM node:22-bookworm-slim
+FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
+
+LABEL org.opencontainers.image.title="oriv-compile-worker" \
+      org.opencontainers.image.description="ORI V STUDIO isolated firmware compiler worker (AVR + Classic ESP32)" \
+      org.opencontainers.image.vendor="ORI V STUDIO"
 
 ARG ARDUINO_CLI_VERSION=1.6.0
 ARG ARDUINO_AVR_VERSION=1.8.8
@@ -101,5 +105,8 @@ RUN useradd --create-home --shell /usr/sbin/nologin orivbuilder \
     && chown -R orivbuilder:orivbuilder /opt/oriv-toolchain /worker /work-out
 
 USER orivbuilder
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD ["node", "/worker/worker.mjs", "--healthcheck"]
 
 ENTRYPOINT ["node", "/worker/worker.mjs"]

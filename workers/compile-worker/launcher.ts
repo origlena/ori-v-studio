@@ -114,6 +114,12 @@ export async function spawnIsolatedCompileWorker(
     ORIV_WORKER_OUTPUT_DIR: '/work-out',
   };
 
+  const nodePrefix = path.resolve(path.dirname(process.execPath), '..');
+  const needsNodePrefixBind =
+    !process.execPath.startsWith('/usr/') &&
+    !process.execPath.startsWith('/bin/') &&
+    nodePrefix !== '/';
+
   const sandboxArgs: string[] =
     input.sandboxBinary === 'bwrap'
       ? [
@@ -131,6 +137,7 @@ export async function spawnIsolatedCompileWorker(
           '--ro-bind',
           '/bin',
           '/bin',
+          ...(needsNodePrefixBind ? ['--ro-bind-try', nodePrefix, nodePrefix] : []),
           '--ro-bind',
           paths.rootDir,
           paths.rootDir,
@@ -146,6 +153,9 @@ export async function spawnIsolatedCompileWorker(
           '/proc',
           '--dev',
           '/dev',
+          '/bin/sh',
+          '-c',
+          `ulimit -f 65536 -t ${Math.max(10, Math.ceil(input.timeoutMs / 1000) + 5)} -n 256; exec "$0" "$@"`,
           process.execPath,
           '/worker.mjs',
         ]

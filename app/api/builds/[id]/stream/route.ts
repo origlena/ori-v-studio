@@ -74,9 +74,9 @@ export async function GET(
   const bus = getBuildEventBus();
 
   const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
+    async start(controller) {
       let closed = false;
-      let unsubscribe: (() => void) | null = null;
+      let unsubscribe: (() => Promise<void>) | null = null;
       let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
       let maxDurationTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -84,7 +84,7 @@ export async function GET(
         if (closed) return;
         closed = true;
         if (unsubscribe) {
-          unsubscribe();
+          void unsubscribe().catch(() => {});
           unsubscribe = null;
         }
         if (heartbeatTimer) {
@@ -117,79 +117,84 @@ export async function GET(
       const queuedLive: BuildStreamEvent[] = [];
       let replaying = true;
 
-      unsubscribe = bus.subscribe(id, (event) => {
-        if (closed) return;
-        if (replaying) {
-          queuedLive.push(event);
+      try {
+        unsubscribe = await bus.subscribeAsync(id, (event) => {
+          if (closed) return;
+          if (replaying) {
+            queuedLive.push(event);
+            return;
+          }
+          if (event.seq <= lastSentSeq) return;
+          lastSentSeq = event.seq;
+          sendFrame(formatSseFrame(event));
+          if (event.type === 'done') {
+            closeStream();
+          }
+        });
+
+        // Replay missed events strictly after `afterSeq`
+        const historical = await bus.getEventsAfterAsync(id, afterSeq);
+        let sawDone = false;
+        for (const evt of historical) {
+          if (evt.seq <= lastSentSeq) continue;
+          lastSentSeq = evt.seq;
+          sendFrame(formatSseFrame(evt));
+          if (evt.type === 'done') {
+            sawDone = true;
+          }
+        }
+
+        // Flush any events emitted during replay
+        replaying = false;
+        for (const evt of queuedLive) {
+          if (evt.seq <= lastSentSeq) continue;
+          lastSentSeq = evt.seq;
+          sendFrame(formatSseFrame(evt));
+          if (evt.type === 'done') {
+            sawDone = true;
+          }
+        }
+
+        // If the build is already terminal and no `done` event remained in the ring buffer (e.g. restored from disk),
+        // emit a synthetic terminal snapshot event and close cleanly.
+        if (sawDone) {
+          closeStream();
           return;
         }
-        if (event.seq <= lastSentSeq) return;
-        lastSentSeq = event.seq;
-        sendFrame(formatSseFrame(event));
-        if (event.type === 'done') {
+
+        const latestJob = (await getBuildJobById(id)) ?? job;
+        if (isTerminalLifecycleState(latestJob.lifecycleState)) {
+          const terminalEvent: BuildStreamEvent = {
+            seq: lastSentSeq + 1,
+            buildId: latestJob.buildId,
+            timestamp: latestJob.completedAt ?? new Date().toISOString(),
+            type: 'done',
+            lifecycleState: latestJob.lifecycleState,
+            status: latestJob.status,
+            build: latestJob,
+          };
+          sendFrame(formatSseFrame(terminalEvent));
           closeStream();
+          return;
         }
-      });
 
-      // Replay missed events strictly after `afterSeq`
-      const historical = bus.getEventsAfter(id, afterSeq);
-      let sawDone = false;
-      for (const evt of historical) {
-        if (evt.seq <= lastSentSeq) continue;
-        lastSentSeq = evt.seq;
-        sendFrame(formatSseFrame(evt));
-        if (evt.type === 'done') {
-          sawDone = true;
+        heartbeatTimer = setInterval(() => {
+          sendFrame(`: heartbeat ${Date.now()}\n\n`);
+        }, SSE_HEARTBEAT_MS);
+        heartbeatTimer.unref?.();
+
+        maxDurationTimer = setTimeout(() => {
+          closeStream();
+        }, SSE_MAX_DURATION_MS);
+        maxDurationTimer.unref?.();
+
+        if (req.signal.aborted) {
+          closeStream();
+        } else {
+          req.signal.addEventListener('abort', closeStream, { once: true });
         }
-      }
-
-      // Flush any events emitted during replay
-      replaying = false;
-      for (const evt of queuedLive) {
-        if (evt.seq <= lastSentSeq) continue;
-        lastSentSeq = evt.seq;
-        sendFrame(formatSseFrame(evt));
-        if (evt.type === 'done') {
-          sawDone = true;
-        }
-      }
-
-      // If the build is already terminal and no `done` event remained in the ring buffer (e.g. restored from disk),
-      // emit a synthetic terminal snapshot event and close cleanly.
-      if (sawDone) {
+      } catch {
         closeStream();
-        return;
-      }
-
-      if (isTerminalLifecycleState(job.lifecycleState)) {
-        const terminalEvent: BuildStreamEvent = {
-          seq: lastSentSeq + 1,
-          buildId: job.buildId,
-          timestamp: job.completedAt ?? new Date().toISOString(),
-          type: 'done',
-          lifecycleState: job.lifecycleState,
-          status: job.status,
-          build: job,
-        };
-        sendFrame(formatSseFrame(terminalEvent));
-        closeStream();
-        return;
-      }
-
-      heartbeatTimer = setInterval(() => {
-        sendFrame(`: heartbeat ${Date.now()}\n\n`);
-      }, SSE_HEARTBEAT_MS);
-      heartbeatTimer.unref?.();
-
-      maxDurationTimer = setTimeout(() => {
-        closeStream();
-      }, SSE_MAX_DURATION_MS);
-      maxDurationTimer.unref?.();
-
-      if (req.signal.aborted) {
-        closeStream();
-      } else {
-        req.signal.addEventListener('abort', closeStream, { once: true });
       }
     },
   });

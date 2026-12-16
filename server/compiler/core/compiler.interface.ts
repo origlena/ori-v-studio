@@ -11,6 +11,7 @@ import type {
   ResolvedLibraryRecord,
 } from '@/features/compiler/types/compiler.types';
 import type { CompilerIsolationProvider } from '@/server/compiler/execution/isolation-provider';
+import type { ArtifactStorageAdapter } from '@/server/compiler/artifacts/storage-adapter';
 
 export interface CompileSourceFile {
   path: string;
@@ -37,6 +38,7 @@ export interface CompileRequest {
   timeoutMs: number;
   signal: AbortSignal;
   isolationProvider?: CompilerIsolationProvider;
+  storageAdapter?: ArtifactStorageAdapter;
   onLog?: (line: string, stream?: 'stdout' | 'stderr' | 'system') => void;
   onStageChange?: (stage: BuildLifecycleState) => void;
   onDiagnostic?: (diagnostic: CompilerDiagnostic) => void;
