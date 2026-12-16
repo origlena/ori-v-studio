@@ -236,7 +236,7 @@ jobs:
             oriv-compile-worker:sha-${{ github.sha }} --healthcheck
 
       - name: Scan app image with Trivy (FAIL on CRITICAL CVEs)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.35.0
         with:
           image-ref: oriv-studio-app:sha-${{ github.sha }}
           format: table
@@ -245,7 +245,7 @@ jobs:
           severity: CRITICAL
 
       - name: Scan compiler worker image with Trivy (FAIL on CRITICAL CVEs)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.35.0
         with:
           image-ref: oriv-compile-worker:sha-${{ github.sha }}
           format: table
@@ -254,7 +254,7 @@ jobs:
           severity: CRITICAL
 
       - name: Scan worker-agent image with Trivy (FAIL on CRITICAL CVEs)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.35.0
         with:
           image-ref: oriv-compile-worker-agent:sha-${{ github.sha }}
           format: table
@@ -266,21 +266,21 @@ jobs:
         run: mkdir -p sboms
 
       - name: Generate SBOM — oriv-studio-app
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.35.0
         with:
           image-ref: oriv-studio-app:sha-${{ github.sha }}
           format: spdx-json
           output: sboms/oriv-studio-app.spdx.json
 
       - name: Generate SBOM — oriv-compile-worker
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.35.0
         with:
           image-ref: oriv-compile-worker:sha-${{ github.sha }}
           format: spdx-json
           output: sboms/oriv-compile-worker.spdx.json
 
       - name: Generate SBOM — oriv-compile-worker-agent
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.35.0
         with:
           image-ref: oriv-compile-worker-agent:sha-${{ github.sha }}
           format: spdx-json
