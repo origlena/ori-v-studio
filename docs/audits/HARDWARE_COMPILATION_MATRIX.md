@@ -5,12 +5,12 @@
 
 | # | Family | Board | Exact FQBN | Core Package & Version | Compiler | Primary Artifact | Local Compile | CI Docker Compile | Verified Toolchain / Evidence |
 | :-: | :--- | :--- | :--- | :--- | :--- | :--- | :---: | :---: | :--- |
-| 1 | AVR | **Arduino Uno R3** | `arduino:avr:uno` | `arduino:avr@1.8.8` | `avr-gcc` | `.hex` | **BLOCKED** | **PASS** (`Run 49607300645`) | `arduino-cli@1.6.0` + `arduino:avr@1.8.8` (CI verified `.hex`, `.elf`, `.map`) |
-| 2 | AVR | **Arduino Mega 2560** | `arduino:avr:mega` | `arduino:avr@1.8.8` | `avr-gcc` | `.hex` | **BLOCKED** | **PASS** (`Run 49607300645`) | `arduino-cli@1.6.0` + `arduino:avr@1.8.8` (CI log showed `.hex`, `.elf`, `.map`) |
-| 3 | AVR | **Arduino Nano New** | `arduino:avr:nano:cpu=atmega328` | `arduino:avr@1.8.8` | `avr-gcc` | `.hex` | **BLOCKED** | **NOT VERIFIED** | Added to `compiler-worker-build.yml`; awaits CI run after push |
-| 4 | AVR | **Arduino Nano Old** | `arduino:avr:nano:cpu=atmega328old` | `arduino:avr@1.8.8` | `avr-gcc` | `.hex` | **BLOCKED** | **NOT VERIFIED** | Added to `compiler-worker-build.yml`; awaits CI run after push |
-| 5 | ESP32 | **ESP32 Dev Module** | `esp32:esp32:esp32` | `esp32:esp32@3.1.1` | `xtensa-esp32-elf-gcc` | `.bin` | **BLOCKED** | **NOT VERIFIED** | Added to `compiler-worker-build.yml` + `Dockerfile` `esptool` fix; awaits CI |
-| 6 | ESP32 | **DOIT ESP32 DevKit V1** | `esp32:esp32:esp32doit-devkit-v1` | `esp32:esp32@3.1.1` | `xtensa-esp32-elf-gcc` | `.bin` | **BLOCKED** | **FAIL** (`Run 49607300645`) | Failed `esptool` `libz.so.1` under `noexec`; `Dockerfile` fix awaits CI |
+| 1 | AVR | **Arduino Uno R3** | `arduino:avr:uno` | `arduino:avr@1.8.8` | `avr-gcc` | `.hex` | **BLOCKED** | **PASS** (`Run 49698274503`) | `arduino-cli@1.6.0` + `arduino:avr@1.8.8`; `724 B`; `.hex` `1923c082...` |
+| 2 | AVR | **Arduino Mega 2560** | `arduino:avr:mega` | `arduino:avr@1.8.8` | `avr-gcc` | `.hex` | **BLOCKED** | **PASS** (`Run 49698274503`) | `arduino-cli@1.6.0` + `arduino:avr@1.8.8`; `1334 B`; `.hex` `fe9d7c1a...` |
+| 3 | AVR | **Arduino Nano New** | `arduino:avr:nano:cpu=atmega328` | `arduino:avr@1.8.8` | `avr-gcc` | `.hex` | **BLOCKED** | **PASS** (`Run 49698274503`) | `arduino-cli@1.6.0` + `arduino:avr@1.8.8`; `724 B`; `.hex` `1923c082...` |
+| 4 | AVR | **Arduino Nano Old** | `arduino:avr:nano:cpu=atmega328old` | `arduino:avr@1.8.8` | `avr-gcc` | `.hex` | **BLOCKED** | **PASS** (`Run 49698274503`) | `arduino-cli@1.6.0` + `arduino:avr@1.8.8`; `724 B`; `.hex` `1923c082...` |
+| 5 | ESP32 | **ESP32 Dev Module** | `esp32:esp32:esp32` | `esp32:esp32@3.1.1` | `xtensa-esp32-elf-gcc` | `.bin` | **BLOCKED** | **PASS** (`Run 49698274503`) | `esp32:esp32@3.1.1` + `esptool==4.8.1`; `294124 B`; `.bin` `c71dcf12...` |
+| 6 | ESP32 | **DOIT ESP32 DevKit V1** | `esp32:esp32:esp32doit-devkit-v1` | `esp32:esp32@3.1.1` | `xtensa-esp32-elf-gcc` | `.bin` | **BLOCKED** | **PASS** (`Run 49698274503`) | `esp32:esp32@3.1.1` + `esptool==4.8.1`; `294156 B`; `.bin` `3bebfcf3...` |
 | 7 | ESP32 | **ESP32-S2** | `esp32:esp32:esp32s2` | `esp32:esp32@3.1.1` *(pruned)* | `xtensa-esp32s2-elf-gcc` | `.bin` | **BLOCKED** | **NOT VERIFIED** | Stopped: requires frozen Phase 09 + `provision-esp32-classic.sh` approval |
 | 8 | ESP32 | **ESP32-S3** | `esp32:esp32:esp32s3` | `esp32:esp32@3.1.1` *(pruned)* | `xtensa-esp32s3-elf-gcc` | `.bin` | **BLOCKED** | **NOT VERIFIED** | Stopped: requires frozen Phase 09 approval |
 | 9 | ESP32 | **ESP32-C3** | `esp32:esp32:esp32c3` | `esp32:esp32@3.1.1` *(pruned)* | `riscv32-esp-elf-gcc` | `.bin` | **BLOCKED** | **NOT VERIFIED** | Stopped: requires frozen Phase 09 approval |

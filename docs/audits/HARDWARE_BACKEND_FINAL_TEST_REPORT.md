@@ -15,7 +15,8 @@
 - **Live Next.js API Security & Fail-Closed Probe:** **`PASS`** (`401`, `200` demo targets, `503` fail-closed enqueue)
 - **Local Production Build (`npm run build`):** **`BLOCKED`** on Android/Termux `aarch64` (`Cannot find module '../lightningcss.android-arm64.node'`)
 - **Local Live Hardware Compilation & Sandbox Isolation:** **`BLOCKED`** (`docker`, `podman`, `bwrap`, `nsjail`, `firejail`, `arduino-cli`, `avr-gcc`, `xtensa-esp32-elf-gcc`, `esptool`, `java`, `firebase` absent on host)
-- **GitHub Push / CI Trigger / Google AI Studio Sync:** **`BLOCKED`** (`git push` returns HTTP `403`; no Google AI Studio sync CLI/API exists in this workspace)
+- **GitHub Push / CI Docker Build (`Run 49698274503`):** **`PASS`** (`feat/hardware-backend-verification` pushed; all 6 Tier-1 boards — AVR Uno/Mega/Nano New/Nano Old + Classic ESP32 DevKit V1/Generic — compiled in `--network=none --read-only --cap-drop=ALL --tmpfs /tmp:rw,noexec,nosuid` Docker with verified `sha256sum`)
+- **Google AI Studio Sync:** **`BLOCKED`** (no Google AI Studio sync CLI/API exists in this workspace)
 
 ---
 
@@ -32,7 +33,7 @@
 | Live AVR & ESP32 Compilation (Local) | `compiler-engine.test.ts` live tests | `0` | Host toolchain/isolation absent (`1` skipped, ESP32 verified fail-closed `COMPILER_ISOLATION_UNAVAILABLE`) | **BLOCKED** |
 | Live Linux Namespace / Container Isolation | `command -v docker podman bwrap nsjail firejail` | — | All 5 binaries absent locally; actual Linux isolation **NOT VERIFIED** | **BLOCKED** / **NOT VERIFIED** |
 | Firebase Emulator Suite | `command -v java firebase` | — | `java` and `firebase` CLI absent locally | **BLOCKED** |
-| CI Docker Build (`Dockerfile` + `compiler-worker-build.yml` updates) | Pending GitHub push | — | Updated locally; unexecuted in CI due to `git push` HTTP `403` | **NOT VERIFIED** |
+| CI Docker Build (All 6 Tier-1 Boards under `noexec` `/tmp`) | `compiler-worker-build.yml` (`Run 49698274503`) | `0` | All 4 AVR + 2 Classic ESP32 boards passed (`12m36s`, verified `.hex`/`.bin`/`.elf`/`.map` + `sha256sum`) | **PASS** |
 
 ---
 
@@ -48,6 +49,6 @@
 ## 4. Remaining Infrastructure & Policy Blockers
 
 1. **Frozen Phase 09 Production Code Changes Stopped Pending Explicit Approval:** Bugs #1, #2, #5, #6, #7, #8, #9, #10 (detailed in [`HARDWARE_BACKEND_REMEDIATION_REPORT.md`](file:///data/data/com.termux/files/home/ori-v-studio/docs/audits/HARDWARE_BACKEND_REMEDIATION_REPORT.md)).
-2. **GitHub Push Access (`HTTP 403`):** Prevents triggering GitHub Actions on `feat/hardware-backend-verification` (`ci-verification.yml` + `compiler-worker-build.yml`).
+2. **Tier-2 Hardware Targets (ESP32-S2/S3/C3/C6, ESP8266, RP2040) & 4 Missing Sample Libraries:** Stopped pending frozen Phase 09 approval.
 3. **Google AI Studio Sync:** No CLI/API sync mechanism is available in this workspace (`BLOCKED`).
 4. **Firebase Deployment:** Remains **STRICTLY ON HOLD**.

@@ -11,8 +11,8 @@
 | Fix Item | File(s) Modified | Change Summary | Verification Status |
 | :--- | :--- | :--- | :--- |
 | Order 1 CI Deterministic Test | [`features/compiler/compiler-phase09.test.ts`](file:///data/data/com.termux/files/home/ori-v-studio/features/compiler/compiler-phase09.test.ts) | Inherited from `59e362e`: isolates `PATH` across empty and `bwrap --version` stub dirs; documents that actual Linux namespace/cgroup isolation remains **NOT VERIFIED** | **PASS** locally (`7/7`); CI pending push |
-| ESP32 `esptool` `noexec` Docker Fix | [`workers/compile-worker/Dockerfile`](file:///data/data/com.termux/files/home/ori-v-studio/workers/compile-worker/Dockerfile) | Installs `esptool==4.8.1` into `/opt/oriv-toolchain/esptool-venv` and replaces PyInstaller `esptool` binary with a `python3 -m esptool` wrapper so `/tmp` keeps `rw,noexec,nosuid` | **NOT VERIFIED** live (no local Docker; push `403`) |
-| 6-Board CI Matrix & Strict Assertions | [`.github/workflows/compiler-worker-build.yml`](file:///data/data/com.termux/files/home/ori-v-studio/.github/workflows/compiler-worker-build.yml) | Compiles all 4 AVR + 2 Classic ESP32 FQBNs; asserts JSON `res.ok === true && res.exitCode === 0`, `test -s` on `.hex`/`.bin`/`.elf`/`firmware.map`, and `sha256sum`; adds `pull_request` trigger | **NOT VERIFIED** live (push `403`) |
+| ESP32 `esptool` `noexec` Docker Fix | [`workers/compile-worker/Dockerfile`](file:///data/data/com.termux/files/home/ori-v-studio/workers/compile-worker/Dockerfile) | Installs `esptool==4.8.1` into `/opt/oriv-toolchain/esptool-venv` and replaces PyInstaller `esptool` binary with a `python3 -m esptool` wrapper so `/tmp` keeps `rw,noexec,nosuid` | **PASS** in CI Docker (`Run 49698274503`) |
+| 6-Board CI Matrix & Strict Assertions | [`.github/workflows/compiler-worker-build.yml`](file:///data/data/com.termux/files/home/ori-v-studio/.github/workflows/compiler-worker-build.yml) | Compiles all 4 AVR + 2 Classic ESP32 FQBNs; asserts JSON `res.ok === true && res.exitCode === 0`, `test -s` on `.hex`/`.bin`/`.elf`/`firmware.map`, and `sha256sum`; adds `pull_request` trigger | **PASS** in CI Docker (`Run 49698274503`, `12m36s`) |
 | Live ESP32 Multi-Target Test Coverage | [`features/compiler/compiler-engine.test.ts`](file:///data/data/com.termux/files/home/ori-v-studio/features/compiler/compiler-engine.test.ts) | Expands `LIVE ESP32 INTEGRATION` to test both `esp32doit-devkit-v1` and `esp32` generic module with `.bin`/`.elf`/`.json` checks | **PASS** (honest fail-closed probe locally) |
 | Multi-User, Queue, Rate-Limit & Artifact Gate Tests | [`features/compiler/compiler-backend-security.test.ts`](file:///data/data/com.termux/files/home/ori-v-studio/features/compiler/compiler-backend-security.test.ts) | Adds tests for `403` cross-user build/stream/artifact/cancel isolation, `ARTIFACT_VALIDATION_FAILED`, `429 USER_QUEUE_LIMIT_REACHED`, `429 RATE_LIMITED`, and `TIMED_OUT` | **PASS** (`3/3` new tests pass) |
 
@@ -34,7 +34,7 @@ Per project rule (*"Frozen Phase 07–09 production code must not be modified wi
 
 ## 3. Exact Errors & Remaining Blockers
 
-- **GitHub Push Blocker:** `git push` returns `HTTP 403` (`remote: Permission to origlena/ori-v-studio.git denied to origlena`).
+- **GitHub Push:** **RESOLVED via SSH** (`feat/hardware-backend-verification` pushed cleanly to `git@github.com:origlena/ori-v-studio.git`).
 - **Google AI Studio Sync:** No CLI/API sync endpoint or tool exists in this workspace (`BLOCKED`).
-- **Actual Linux Isolation:** `NOT VERIFIED` (`docker`, `podman`, `bwrap`, `nsjail`, `firejail` absent locally; CI pending push).
-- **Production Build:** `BLOCKED` locally (`lightningcss.android-arm64.node` missing); CI `next build` pending push.
+- **Actual Linux Isolation:** Container compile isolation **VERIFIED in CI Docker** (`Run 49698274503` for all 6 Tier-1 boards); Phase 08 live container terminal isolation & host `bwrap` namespace isolation remain **`NOT VERIFIED`**.
+- **Production Build:** `BLOCKED` locally (`lightningcss.android-arm64.node` missing); triggered via `ci-verification.yml` on `ubuntu-latest` with this commit.
