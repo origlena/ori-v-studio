@@ -25,7 +25,10 @@ import {
   resolveDefaultCompilerIsolationProvider,
 } from '@/server/compiler/execution/isolation-provider';
 import { resolveProjectLibraries } from '@/server/compiler/libraries/library-manager';
-import { listInstalledLibraries } from '@/server/compiler/targets/toolchain-config';
+import {
+  listInstalledLibraries,
+  readTrustedCompilerManifest,
+} from '@/server/compiler/targets/toolchain-config';
 
 export interface BaseArduinoAdapterConfig {
   architecture: Exclude<CompilerArchitecture, 'unsupported'>;
@@ -160,13 +163,15 @@ export class BaseArduinoCompilerAdapter implements CompilerAdapter {
       `[dependencies] Verifying ${request.libraries.length} declared curated library dependency(ies) for ${this.architecture}...`
     );
 
+    const trustedManifestLibraries =
+      isolationCaps.mode === 'container' && installedLibraries.length === 0
+        ? await readTrustedCompilerManifest()
+        : installedLibraries;
+
     const libResolution = resolveProjectLibraries({
       architecture: this.architecture,
       requestedLibraries: request.libraries,
-      installedLibraries:
-        isolationCaps.mode === 'container' && installedLibraries.length === 0
-          ? request.libraries
-          : installedLibraries,
+      installedLibraries: trustedManifestLibraries,
       files: request.files,
     });
 

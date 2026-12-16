@@ -3,6 +3,7 @@ import { isSameOriginMutation } from '@/lib/firebase/admin';
 import { createBuildRequestSchema } from '@/features/compiler/types/compiler.types';
 import {
   enqueueBuildJob,
+  getBuildQueueMetrics,
   getCompilerEnvironmentStatus,
 } from '@/server/compiler/build-queue';
 import {
@@ -32,8 +33,11 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const environment = await getCompilerEnvironmentStatus(auth.caller.uid);
-    return NextResponse.json({ environment }, { headers: NO_STORE_HEADERS });
+    const [environment, queueMetrics] = await Promise.all([
+      getCompilerEnvironmentStatus(auth.caller.uid),
+      getBuildQueueMetrics(),
+    ]);
+    return NextResponse.json({ environment, queueMetrics }, { headers: NO_STORE_HEADERS });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Failed to probe compiler environment.' },

@@ -96,6 +96,19 @@ export function validateElfBuffer(buf: Buffer): { valid: boolean; reason?: strin
 }
 
 /**
+ * Validates ESP32 partition table binary (`partitions.bin`, starts with 0xAA 0x50 entry magic).
+ */
+export function validateEsp32PartitionsBuffer(buf: Buffer): { valid: boolean; reason?: string } {
+  if (buf.length < 32 || buf.length > 64 * 1024) {
+    return { valid: false, reason: 'ESP32 partition table binary size is out of bounds.' };
+  }
+  if (buf[0] !== 0xaa || buf[1] !== 0x50) {
+    return { valid: false, reason: 'ESP32 partitions.bin failed 0xAA 0x50 partition table magic check.' };
+  }
+  return { valid: true };
+}
+
+/**
  * Validates ESP32 application image header (magic byte 0xE9).
  */
 export function validateEsp32BinBuffer(buf: Buffer): { valid: boolean; reason?: string } {
@@ -209,15 +222,9 @@ export async function storeBuildArtifacts(params: {
     const ext = path.extname(baseName).toLowerCase() as FirmwareArtifactExtension;
     if (!params.allowedExtensions.includes(ext)) continue;
 
-    // Skip secondary bootloader/merged variants when selecting primary app .bin
-    if (
-      ext === '.bin' &&
-      (baseName.includes('.bootloader.') ||
-        baseName.includes('.partitions.') ||
-        baseName.includes('.merged.'))
-    ) {
-      continue;
-    }
+    const isBootloader = ext === '.bin' && baseName.includes('.bootloader.');
+    const isPartitions = ext === '.bin' && baseName.includes('.partitions.');
+    const isMerged = ext === '.bin' && baseName.includes('.merged.');
 
     const srcPath = path.resolve(resolvedSourceRoot, baseName);
     if (!srcPath.startsWith(resolvedSourceRoot + path.sep)) {
@@ -253,22 +260,29 @@ export async function storeBuildArtifacts(params: {
     }
 
     const buffer = await fs.readFile(srcPath);
-    const check = validateArtifactBuffer(ext, buffer);
+    const check = isPartitions
+      ? validateEsp32PartitionsBuffer(buffer)
+      : validateArtifactBuffer(ext, buffer);
     if (!check.valid) {
       validationErrors.push(`${baseName}: ${check.reason}`);
       continue;
     }
 
-    const normalizedFileName =
-      ext === '.hex'
-        ? 'firmware.hex'
-        : ext === '.bin'
-        ? 'firmware.bin'
-        : ext === '.elf'
-        ? 'firmware.elf'
-        : ext === '.map'
-        ? 'firmware.map'
-        : 'build-report.json';
+    const normalizedFileName = isBootloader
+      ? 'bootloader.bin'
+      : isPartitions
+      ? 'partitions.bin'
+      : isMerged
+      ? 'merged.bin'
+      : ext === '.hex'
+      ? 'firmware.hex'
+      : ext === '.bin'
+      ? 'firmware.bin'
+      : ext === '.elf'
+      ? 'firmware.elf'
+      : ext === '.map'
+      ? 'firmware.map'
+      : 'build-report.json';
 
     if (artifacts.some((a) => a.fileName === normalizedFileName)) {
       continue;
@@ -283,13 +297,15 @@ export async function storeBuildArtifacts(params: {
     totalStoredBytes += buffer.length;
 
     const sha256 = computeSha256Hex(buffer);
+    const isPrimary =
+      ext === params.primaryExtension && !isBootloader && !isPartitions && !isMerged;
     artifacts.push({
       fileName: normalizedFileName,
       extension: ext,
       sizeBytes: buffer.length,
       sha256,
       contentType: CONTENT_TYPE_BY_EXT[ext],
-      isPrimary: ext === params.primaryExtension,
+      isPrimary,
       validated: true,
       expiresAt,
     });

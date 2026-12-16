@@ -16,6 +16,37 @@ export const PINNED_TOOLCHAIN_VERSIONS = {
   esp32Core: '3.1.1',
 } as const;
 
+/**
+ * Trusted manifest of pinned libraries baked into `workers/compile-worker/Dockerfile`.
+ * Used when running container-isolated builds so user-supplied dependency arrays are
+ * never trusted as proof of installation.
+ */
+export const TRUSTED_COMPILER_IMAGE_LIBRARIES: readonly ProjectLibraryDependency[] = [
+  { name: 'Adafruit BME280 Library', version: '2.3.0' },
+  { name: 'Adafruit BusIO', version: '1.17.4' },
+  { name: 'Adafruit Unified Sensor', version: '1.2.0' },
+  { name: 'ArduinoJson', version: '7.4.3' },
+  { name: 'PubSubClient', version: '2.8.0' },
+  { name: 'Servo', version: '1.3.0' },
+] as const;
+
+export async function readTrustedCompilerManifest(): Promise<ProjectLibraryDependency[]> {
+  const paths = getToolchainPaths();
+  const manifestPath = path.join(paths.rootDir, 'manifest.json');
+  try {
+    const raw = await fs.readFile(manifestPath, 'utf8');
+    const parsed = JSON.parse(raw) as { libraries?: Array<{ name?: string; version?: string }> };
+    if (Array.isArray(parsed.libraries) && parsed.libraries.length > 0) {
+      return parsed.libraries
+        .filter((l): l is { name: string; version: string } => Boolean(l.name && l.version))
+        .map((l) => ({ name: l.name, version: l.version }));
+    }
+  } catch {
+    // Host running Next.js without /opt/oriv-toolchain/manifest.json uses pinned Dockerfile manifest
+  }
+  return [...TRUSTED_COMPILER_IMAGE_LIBRARIES];
+}
+
 export const ESP32_CLASSIC_PROVISIONING_POLICY = {
   pinnedCoreVersion: PINNED_TOOLCHAIN_VERSIONS.esp32Core,
   targetArchitecture: 'xtensa-esp32' as const,

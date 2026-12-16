@@ -252,6 +252,8 @@ async function main() {
     await fs.chmod(tempRoot, 0o700);
     const sketchDir = path.join(tempRoot, 'sketch');
     const buildCacheDir = path.join(tempRoot, 'cache');
+    const coreCacheKey = `${payload.fqbn.replace(/[^a-zA-Z0-9._-]/g, '_')}_${payload.optimization || 'Os'}`;
+    const coreCacheDir = path.join(tempRoot, 'core-cache', coreCacheKey);
     const configuredOutputDir =
       typeof payload.outputDir === 'string' && payload.outputDir === '/work-out'
         ? '/work-out'
@@ -261,6 +263,7 @@ async function main() {
 
     await fs.mkdir(sketchDir, { recursive: true, mode: 0o700 });
     await fs.mkdir(buildCacheDir, { recursive: true, mode: 0o700 });
+    await fs.mkdir(coreCacheDir, { recursive: true, mode: 0o700 });
     await fs.mkdir(configuredOutputDir, { recursive: true, mode: 0o700 });
 
     await writeProjectWorkspace(sketchDir, payload.files, payload.mainFile);
@@ -284,6 +287,8 @@ async function main() {
       configuredOutputDir,
       '--build-path',
       buildCacheDir,
+      '--build-cache-path',
+      coreCacheDir,
       '--no-color',
       '--warnings',
       'default',

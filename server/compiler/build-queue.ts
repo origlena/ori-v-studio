@@ -35,17 +35,27 @@ import {
   listInstalledLibraries,
   probeArduinoCliVersion,
 } from '@/server/compiler/targets/toolchain-config';
+import {
+  computeArchitectureResourceBudgets,
+  resolveBuildQueueBackendAdapter,
+  type QueueMetricsSnapshot,
+} from '@/server/compiler/queue/queue-adapter';
 
-export const MAX_CONCURRENT_BUILDS = 2;
+const INITIAL_BUDGETS = computeArchitectureResourceBudgets();
+export const MAX_CONCURRENT_BUILDS = Math.max(
+  2,
+  INITIAL_BUDGETS.avr.maxConcurrentWorkers
+);
 export const MAX_QUEUED_BUILDS = 10;
 export const MAX_USER_CONCURRENT_BUILDS = 1;
 export const MAX_USER_QUEUED_BUILDS = 3;
 export const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
 export const RATE_LIMIT_MAX_BUILDS = 12;
-export const AVR_TIMEOUT_MS = 35_000;
-export const ESP32_TIMEOUT_MS = 60_000;
+export const AVR_TIMEOUT_MS = INITIAL_BUDGETS.avr.timeoutMs;
+export const ESP32_TIMEOUT_MS = INITIAL_BUDGETS.esp32.timeoutMs;
 export const STALE_JOB_TIMEOUT_MS = 120_000;
 export const IDEMPOTENCY_TTL_MS = 10 * 60 * 1000;
+export const MAX_WORKER_RETRY_ATTEMPTS = 1;
 const MAX_STORED_JOBS = 120;
 
 interface QueuedTask {
@@ -73,6 +83,7 @@ interface BuildQueueState {
   pendingQueue: QueuedTask[];
   activeControllers: Map<string, AbortController>;
   activeUserCounts: Map<string, number>;
+  activeArchitectureCounts: Map<string, number>;
   rateLimits: Map<string, number[]>;
   idempotencyIndex: Map<string, IdempotencyEntry>;
   historyHydrated: boolean;
@@ -91,6 +102,7 @@ function getQueueState(): BuildQueueState {
       pendingQueue: [],
       activeControllers: new Map(),
       activeUserCounts: new Map(),
+      activeArchitectureCounts: new Map(),
       rateLimits: new Map(),
       idempotencyIndex: new Map(),
       historyHydrated: false,
@@ -146,6 +158,7 @@ export function resetBuildQueueForTesting(): void {
   state.pendingQueue.length = 0;
   state.activeControllers.clear();
   state.activeUserCounts.clear();
+  state.activeArchitectureCounts.clear();
   state.rateLimits.clear();
   state.idempotencyIndex.clear();
   state.historyHydrated = true;
@@ -279,11 +292,20 @@ function publishStage(job: BuildJobRecord, nextStage: BuildLifecycleState): void
 
 function drainQueue(): void {
   const state = getQueueState();
+  const budgets = computeArchitectureResourceBudgets();
 
   while (state.activeControllers.size < MAX_CONCURRENT_BUILDS && state.pendingQueue.length > 0) {
-    const nextIdx = state.pendingQueue.findIndex(
-      (task) => (state.activeUserCounts.get(task.userId) ?? 0) < MAX_USER_CONCURRENT_BUILDS
-    );
+    const nextIdx = state.pendingQueue.findIndex((task) => {
+      const userOk =
+        (state.activeUserCounts.get(task.userId) ?? 0) < MAX_USER_CONCURRENT_BUILDS;
+      if (!userOk) return false;
+      const arch = task.adapter.architecture;
+      if (arch === 'avr' || arch === 'esp32') {
+        const archActive = state.activeArchitectureCounts.get(arch) ?? 0;
+        return archActive < budgets[arch].maxConcurrentWorkers;
+      }
+      return true;
+    });
     if (nextIdx === -1) break;
 
     const [task] = state.pendingQueue.splice(nextIdx, 1);
@@ -292,6 +314,8 @@ function drainQueue(): void {
 
     state.activeControllers.set(task.buildId, task.controller);
     state.activeUserCounts.set(task.userId, (state.activeUserCounts.get(task.userId) ?? 0) + 1);
+    const arch = task.adapter.architecture;
+    state.activeArchitectureCounts.set(arch, (state.activeArchitectureCounts.get(arch) ?? 0) + 1);
     void executeQueuedTask(task, job);
   }
 }
@@ -414,6 +438,13 @@ async function executeQueuedTask(task: QueuedTask, job: BuildJobRecord): Promise
       state.activeUserCounts.delete(task.userId);
     } else {
       state.activeUserCounts.set(task.userId, prevUserActive - 1);
+    }
+    const arch = task.adapter.architecture;
+    const prevArchActive = state.activeArchitectureCounts.get(arch) ?? 1;
+    if (prevArchActive <= 1) {
+      state.activeArchitectureCounts.delete(arch);
+    } else {
+      state.activeArchitectureCounts.set(arch, prevArchActive - 1);
     }
 
     evictOldJobs(state);
@@ -564,6 +595,18 @@ export async function enqueueBuildJob(
     if (existingActiveJob && !isTerminalLifecycleState(existingActiveJob.lifecycleState)) {
       return { ok: true, job: existingActiveJob, deduplicated: true };
     }
+  }
+
+  // 0. Queue backend readiness check (fail closed if Redis mode requested without REDIS_URL)
+  const queueBackend = resolveBuildQueueBackendAdapter();
+  const queueHealth = await queueBackend.probeHealth();
+  if (!queueHealth.ok) {
+    return {
+      ok: false,
+      status: 503,
+      code: 'QUEUE_BACKEND_UNCONFIGURED',
+      error: queueHealth.reason,
+    };
   }
 
   // 1. Fail-closed isolation check BEFORE queuing
@@ -787,4 +830,26 @@ export async function listUserBuildHistory(
   return Array.from(merged.values())
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
     .slice(0, safeLimit);
+}
+
+export async function getBuildQueueMetrics(): Promise<QueueMetricsSnapshot> {
+  const state = getQueueState();
+  const backend = resolveBuildQueueBackendAdapter();
+  const health = await backend.probeHealth();
+  return {
+    backend: backend.backendId,
+    distributed: backend.distributed,
+    persistent: backend.persistent,
+    activeTotal: state.activeControllers.size,
+    queuedTotal: state.pendingQueue.length,
+    activeByArchitecture: Object.fromEntries(state.activeArchitectureCounts.entries()),
+    maxConcurrentGlobal: MAX_CONCURRENT_BUILDS,
+    maxQueuedGlobal: MAX_QUEUED_BUILDS,
+    maxUserConcurrent: MAX_USER_CONCURRENT_BUILDS,
+    maxUserQueued: MAX_USER_QUEUED_BUILDS,
+    retryMaxAttempts: MAX_WORKER_RETRY_ATTEMPTS,
+    backpressureActive: state.pendingQueue.length >= MAX_QUEUED_BUILDS,
+    redisConfigured: backend.backendId === 'redis-bullmq' && health.ok,
+    note: health.reason,
+  };
 }

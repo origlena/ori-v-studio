@@ -57,6 +57,20 @@ RUN /opt/oriv-toolchain/bin/arduino-cli lib install \
       "Adafruit Unified Sensor@1.2.0" \
       "Adafruit BusIO@1.17.4"
 
+# Generate immutable trusted library manifest inside the compiler image
+RUN node -e ' \
+  const fs = require("fs"); \
+  const { execFileSync } = require("child_process"); \
+  const raw = execFileSync("/opt/oriv-toolchain/bin/arduino-cli", ["lib", "list", "--format", "json"], { encoding: "utf8" }); \
+  const parsed = JSON.parse(raw); \
+  const libs = (parsed.installed_libraries || []) \
+    .map(i => i.library) \
+    .filter(l => l && l.name && l.version) \
+    .map(l => ({ name: l.name, version: l.version })) \
+    .sort((a, b) => a.name.localeCompare(b.name)); \
+  fs.writeFileSync("/opt/oriv-toolchain/manifest.json", JSON.stringify({ schemaVersion: 1, libraries: libs }, null, 2)); \
+'
+
 # Copy selective classic ESP32 provisioning script (checks RAM/disk & prunes non-classic targets)
 COPY scripts/provision-esp32-classic.sh /opt/oriv-toolchain/provision-esp32-classic.sh
 RUN chmod +x /opt/oriv-toolchain/provision-esp32-classic.sh

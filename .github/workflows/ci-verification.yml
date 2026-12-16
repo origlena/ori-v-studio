@@ -70,7 +70,8 @@ jobs:
             features/editor/*.test.ts \
             features/terminal/*.test.ts \
             features/compiler/*.test.ts \
-            features/hardware/*.test.ts
+            features/hardware/*.test.ts \
+            src/runtime/tests/*.test.ts
 
       - name: Run Next.js production build
         env:
