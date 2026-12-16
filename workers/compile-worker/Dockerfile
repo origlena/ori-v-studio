@@ -32,6 +32,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates \
       curl \
       python3 \
+      python3-venv \
       tar \
       xz-utils \
     && rm -rf /var/lib/apt/lists/*
@@ -63,7 +64,16 @@ RUN chmod +x /opt/oriv-toolchain/provision-esp32-classic.sh
 RUN if [ "$INSTALL_ESP32_CLASSIC" = "true" ]; then \
       ARDUINO_ESP32_VERSION="${ARDUINO_ESP32_VERSION}" \
       ORIV_SKIP_TMPFS_CHECK=1 \
-      /opt/oriv-toolchain/provision-esp32-classic.sh; \
+      /opt/oriv-toolchain/provision-esp32-classic.sh && \
+      python3 -m venv /opt/oriv-toolchain/esptool-venv && \
+      /opt/oriv-toolchain/esptool-venv/bin/pip install --no-cache-dir esptool==4.8.1 && \
+      for bin in /opt/oriv-toolchain/data/packages/esp32/tools/esptool_py/*/esptool; do \
+        if [ -e "$bin" ]; then \
+          printf '#!/bin/sh\nexec /opt/oriv-toolchain/esptool-venv/bin/python3 -m esptool "$@"\n' > "$bin" && \
+          chmod 0755 "$bin"; \
+        fi; \
+      done && \
+      /opt/oriv-toolchain/esptool-venv/bin/python3 -m esptool version; \
     fi
 
 # Remove temporary download archives to shrink final image

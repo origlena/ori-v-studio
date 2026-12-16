@@ -271,23 +271,32 @@ test('LIVE ESP32 INTEGRATION — Classic ESP32 adapter probes honestly and never
     return;
   }
 
-  const result = await adapter.compile({
-    buildId: `live_esp32_${Date.now().toString(36)}`,
-    projectId: 'demo-live-esp32',
-    userId: 'demo-user',
-    board: TargetBoard.ESP32_DEVKIT,
-    fqbn: 'esp32:esp32:esp32doit-devkit-v1',
-    processorId: 'esp32doit-devkit-v1',
-    mainFile: 'sketch.ino',
-    files: [{ path: 'sketch.ino', content: 'void setup() { Serial.begin(115200); } void loop() {}' }],
-    libraries: [],
-    optimization: 'Os',
-    verbose: false,
-    timeoutMs: 55_000,
-    signal: new AbortController().signal,
-  });
-  assert.equal(result.ok, true, `ESP32 compile failed: ${result.failureReason}`);
-  assert.ok(result.artifacts.some((a) => a.extension === '.bin' && a.validated));
+  const espTargets = [
+    { fqbn: 'esp32:esp32:esp32doit-devkit-v1', processorId: 'esp32doit-devkit-v1' },
+    { fqbn: 'esp32:esp32:esp32', processorId: 'esp32' },
+  ];
+
+  for (const target of espTargets) {
+    const result = await adapter.compile({
+      buildId: `live_esp32_${target.processorId.replace(/[^a-z0-9]/gi, '_')}_${Date.now().toString(36)}`,
+      projectId: 'demo-live-esp32',
+      userId: 'demo-user',
+      board: TargetBoard.ESP32_DEVKIT,
+      fqbn: target.fqbn,
+      processorId: target.processorId,
+      mainFile: 'sketch.ino',
+      files: [{ path: 'sketch.ino', content: 'void setup() { Serial.begin(115200); } void loop() {}' }],
+      libraries: [],
+      optimization: 'Os',
+      verbose: false,
+      timeoutMs: 55_000,
+      signal: new AbortController().signal,
+    });
+    assert.equal(result.ok, true, `${target.fqbn} compile failed: ${result.failureReason}`);
+    assert.ok(result.artifacts.some((a) => a.extension === '.bin' && a.validated));
+    assert.ok(result.artifacts.some((a) => a.extension === '.elf' && a.validated));
+    assert.ok(result.artifacts.some((a) => a.fileName === 'build-report.json' && a.validated));
+  }
 });
 
 test('Build API routes require authentication on GET /api/builds, enforce CSRF, and fail closed under default isolation', async () => {

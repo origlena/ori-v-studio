@@ -12,6 +12,12 @@ on:
       - 'workers/compile-worker/**'
       - 'scripts/provision-esp32-classic.sh'
       - '.github/workflows/compiler-worker-build.yml'
+  pull_request:
+    paths:
+      - 'workers/compile-worker/**'
+      - 'scripts/provision-esp32-classic.sh'
+      - 'server/compiler/**'
+      - '.github/workflows/compiler-worker-build.yml'
 
 jobs:
   build-compiler-worker:
@@ -38,24 +44,63 @@ jobs:
             ARDUINO_ESP32_VERSION=3.1.1
             INSTALL_ESP32_CLASSIC=${{ github.event.inputs.install_esp32_classic || 'true' }}
 
-      - name: Smoke-test AVR compilation inside isolated container (--network=none --read-only --cap-drop=ALL)
+      - name: Smoke-test all 4 AVR targets inside isolated container (--network=none --read-only --cap-drop=ALL --tmpfs noexec)
         run: |
-          mkdir -p /tmp/ci-avr-out
-          printf '%s' '{"buildId":"ci_avr_uno_smoke","fqbn":"arduino:avr:uno","files":[{"path":"sketch.ino","content":"void setup(){pinMode(13,OUTPUT);} void loop(){digitalWrite(13,HIGH);}"}],"optimization":"Os","verbose":false,"timeoutMs":30000,"outputDir":"/work-out"}' \
-            | docker run --rm -i --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --memory=768m --pids-limit=64 --tmpfs /tmp:rw,noexec,nosuid,size=128m -v /tmp/ci-avr-out:/work-out:rw oriv-compile-worker:ci
-          test -s /tmp/ci-avr-out/sketch.ino.hex || test -s /tmp/ci-avr-out/firmware.hex
+          set -euo pipefail
+          for spec in \
+            "uno|arduino:avr:uno" \
+            "mega|arduino:avr:mega" \
+            "nano_new|arduino:avr:nano:cpu=atmega328" \
+            "nano_old|arduino:avr:nano:cpu=atmega328old"; do
+            name="${spec%%|*}"
+            fqbn="${spec#*|}"
+            out_dir="/tmp/ci-avr-${name}-out"
+            rm -rf "${out_dir}" && mkdir -p "${out_dir}"
+            echo "=== Compiling AVR target: ${name} (${fqbn}) ==="
+            printf '{"buildId":"ci_avr_%s","fqbn":"%s","files":[{"path":"sketch.ino","content":"void setup(){pinMode(13,OUTPUT);} void loop(){digitalWrite(13,HIGH);}"}],"optimization":"Os","verbose":false,"timeoutMs":30000,"outputDir":"/work-out"}' "${name}" "${fqbn}" \
+              | docker run --rm -i --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --memory=768m --pids-limit=64 --tmpfs /tmp:rw,noexec,nosuid,size=128m -v "${out_dir}:/work-out:rw" oriv-compile-worker:ci \
+              | tee "/tmp/ci-avr-${name}.log"
+            node -e '
+              const fs = require("fs");
+              const lines = fs.readFileSync(process.argv[1], "utf8").trim().split(/\r?\n/).map(l => JSON.parse(l));
+              const res = lines.find(e => e.type === "result");
+              if (!res || !res.ok || res.exitCode !== 0) {
+                console.error("Worker reported failure:", res);
+                process.exit(1);
+              }
+            ' "/tmp/ci-avr-${name}.log"
+            test -s "${out_dir}/sketch.ino.hex"
+            test -s "${out_dir}/sketch.ino.elf"
+            test -s "${out_dir}/firmware.map"
+            sha256sum "${out_dir}/sketch.ino.hex" "${out_dir}/sketch.ino.elf" "${out_dir}/firmware.map"
+          done
 
-      - name: Smoke-test Arduino Mega 2560 compilation inside isolated container
-        run: |
-          mkdir -p /tmp/ci-mega-out
-          printf '%s' '{"buildId":"ci_avr_mega_smoke","fqbn":"arduino:avr:mega","files":[{"path":"sketch.ino","content":"void setup(){Serial.begin(115200);} void loop(){}"}],"optimization":"Os","verbose":false,"timeoutMs":30000,"outputDir":"/work-out"}' \
-            | docker run --rm -i --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --memory=768m --pids-limit=64 --tmpfs /tmp:rw,noexec,nosuid,size=128m -v /tmp/ci-mega-out:/work-out:rw oriv-compile-worker:ci
-          ls -la /tmp/ci-mega-out
-
-      - name: Smoke-test Classic ESP32 compilation inside isolated container
+      - name: Smoke-test Classic ESP32 targets inside isolated container (--network=none --read-only --cap-drop=ALL --tmpfs noexec)
         if: ${{ (github.event.inputs.install_esp32_classic || 'true') == 'true' }}
         run: |
-          mkdir -p /tmp/ci-esp32-out
-          printf '%s' '{"buildId":"ci_esp32_smoke","fqbn":"esp32:esp32:esp32doit-devkit-v1","files":[{"path":"sketch.ino","content":"void setup(){Serial.begin(115200);} void loop(){}"}],"optimization":"Os","verbose":false,"timeoutMs":55000,"outputDir":"/work-out"}' \
-            | docker run --rm -i --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --memory=1024m --pids-limit=96 --tmpfs /tmp:rw,noexec,nosuid,size=192m -v /tmp/ci-esp32-out:/work-out:rw oriv-compile-worker:ci
-          ls -la /tmp/ci-esp32-out
+          set -euo pipefail
+          for spec in \
+            "devkit_v1|esp32:esp32:esp32doit-devkit-v1" \
+            "esp32_generic|esp32:esp32:esp32"; do
+            name="${spec%%|*}"
+            fqbn="${spec#*|}"
+            out_dir="/tmp/ci-esp32-${name}-out"
+            rm -rf "${out_dir}" && mkdir -p "${out_dir}"
+            echo "=== Compiling ESP32 target: ${name} (${fqbn}) ==="
+            printf '{"buildId":"ci_esp32_%s","fqbn":"%s","files":[{"path":"sketch.ino","content":"void setup(){Serial.begin(115200);} void loop(){}"}],"optimization":"Os","verbose":false,"timeoutMs":55000,"outputDir":"/work-out"}' "${name}" "${fqbn}" \
+              | docker run --rm -i --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --memory=1024m --pids-limit=96 --tmpfs /tmp:rw,noexec,nosuid,size=192m -v "${out_dir}:/work-out:rw" oriv-compile-worker:ci \
+              | tee "/tmp/ci-esp32-${name}.log"
+            node -e '
+              const fs = require("fs");
+              const lines = fs.readFileSync(process.argv[1], "utf8").trim().split(/\r?\n/).map(l => JSON.parse(l));
+              const res = lines.find(e => e.type === "result");
+              if (!res || !res.ok || res.exitCode !== 0) {
+                console.error("ESP32 worker reported failure:", res);
+                process.exit(1);
+              }
+            ' "/tmp/ci-esp32-${name}.log"
+            test -s "${out_dir}/sketch.ino.bin"
+            test -s "${out_dir}/sketch.ino.elf"
+            test -s "${out_dir}/firmware.map"
+            sha256sum "${out_dir}/sketch.ino.bin" "${out_dir}/sketch.ino.elf" "${out_dir}/firmware.map"
+          done
