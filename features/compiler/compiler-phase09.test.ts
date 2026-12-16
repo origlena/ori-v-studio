@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { NextRequest } from 'next/server';
 import { TargetBoard } from '@/types';
 import {
@@ -59,6 +61,22 @@ function makeReq(url: string, headers: Record<string, string> = {}): NextRequest
   return new NextRequest(url, { method: 'GET', headers: new Headers(headers) });
 }
 
+const execFileAsync = promisify(execFile);
+
+async function withIsolatedPath<T>(binDir: string, fn: () => Promise<T>): Promise<T> {
+  const previousPath = process.env.PATH;
+  process.env.PATH = binDir;
+  try {
+    return await fn();
+  } finally {
+    if (previousPath === undefined) {
+      delete process.env.PATH;
+    } else {
+      process.env.PATH = previousPath;
+    }
+  }
+}
+
 test('Isolation boundary defaults to fail-closed DisabledCompilerIsolationProvider and rejects unsandboxed execution', async () => {
   const defaultProvider = resolveDefaultCompilerIsolationProvider({});
   assert.ok(defaultProvider instanceof DisabledCompilerIsolationProvider);
@@ -83,17 +101,109 @@ test('Isolation boundary defaults to fail-closed DisabledCompilerIsolationProvid
       err.status === 503
   );
 
-  // LocalIsolatedWorkerProvider MUST reject without opt-in AND when bwrap/nsjail absent
-  const localNoOptIn = new LocalIsolatedWorkerProvider({ env: {} });
-  const localNoOptInCaps = await localNoOptIn.probeCapabilities();
-  assert.equal(localNoOptInCaps.available, false);
+  // LocalIsolatedWorkerProvider MUST fail closed both when opt-in is missing and when bwrap/nsjail are absent,
+  // isolated from host-installed binaries via controlled PATH directories.
+  const emptyBinDir = await fs.mkdtemp(path.join(os.tmpdir(), 'oriv-empty-path-'));
+  const stubBinDir = await fs.mkdtemp(path.join(os.tmpdir(), 'oriv-stub-bwrap-'));
+  try {
+    // Stub responds 0 ONLY to `--version`, and fails with exit 1 on actual sandbox invocation (`--unshare-all`)
+    // to prove `--version` discovery does NOT establish real Linux namespace isolation.
+    await fs.writeFile(
+      path.join(stubBinDir, 'bwrap'),
+      [
+        `#!${process.execPath}`,
+        `if (process.argv.includes('--version')) {`,
+        `  console.log('bubblewrap 0.9.0');`,
+        `  process.exit(0);`,
+        `}`,
+        `process.stderr.write('bwrap: setting up uid map: Permission denied\\n');`,
+        `process.exit(1);`,
+      ].join('\n') + '\n',
+      { mode: 0o755 }
+    );
 
-  const localOptIn = new LocalIsolatedWorkerProvider({
-    env: { ORIV_COMPILER_LOCAL_ISOLATION_VERIFIED: '1' },
-  });
-  const localOptInCaps = await localOptIn.probeCapabilities();
-  assert.equal(localOptInCaps.available, false);
-  assert.match(localOptInCaps.reason, /bwrap|nsjail/i);
+    await withIsolatedPath(emptyBinDir, async () => {
+      const localNoOptIn = new LocalIsolatedWorkerProvider({ env: {} });
+      const localNoOptInCaps = await localNoOptIn.probeCapabilities();
+      assert.equal(localNoOptInCaps.available, false);
+      assert.equal(localNoOptInCaps.verifiedIsolation, false);
+      assert.equal(localNoOptInCaps.runtimeBinary, null);
+
+      const localOptIn = new LocalIsolatedWorkerProvider({
+        env: { ORIV_COMPILER_LOCAL_ISOLATION_VERIFIED: '1' },
+      });
+      const localOptInCaps = await localOptIn.probeCapabilities();
+      assert.equal(localOptInCaps.available, false);
+      assert.equal(localOptInCaps.verifiedIsolation, false);
+      assert.equal(localOptInCaps.runtimeBinary, null);
+      assert.match(localOptInCaps.reason, /bwrap|nsjail/i);
+
+      await assert.rejects(
+        () =>
+          localOptIn.execute({
+            buildId: 'bld_local_no_bin',
+            fqbn: 'arduino:avr:uno',
+            files: [{ path: 'sketch.ino', content: 'void setup(){} void loop(){}' }],
+            optimization: 'Os',
+            verbose: false,
+            timeoutMs: 5_000,
+            signal: new AbortController().signal,
+          }),
+        (err: unknown) =>
+          err instanceof CompilerIsolationUnavailableError &&
+          err.code === 'COMPILER_ISOLATION_UNAVAILABLE' &&
+          err.status === 503
+      );
+    });
+
+    await withIsolatedPath(stubBinDir, async () => {
+      // 1. Binary discovery alone MUST NOT bypass default DisabledCompilerIsolationProvider.
+      const defaultWithBwrap = resolveDefaultCompilerIsolationProvider({});
+      assert.ok(defaultWithBwrap instanceof DisabledCompilerIsolationProvider);
+      assert.equal((await defaultWithBwrap.probeCapabilities()).available, false);
+      assert.equal((await defaultWithBwrap.probeCapabilities()).verifiedIsolation, false);
+
+      // 2. Binary discovery alone MUST NOT enable LocalIsolatedWorkerProvider without explicit opt-in.
+      const localNoOptInWithBwrap = new LocalIsolatedWorkerProvider({ env: {} });
+      const noOptInCaps = await localNoOptInWithBwrap.probeCapabilities();
+      assert.equal(noOptInCaps.available, false);
+      assert.equal(noOptInCaps.verifiedIsolation, false);
+      assert.equal(noOptInCaps.runtimeBinary, null);
+
+      // 3. Explicit opt-in + `--version` stub probe:
+      // Contract limitation (frozen Phase 09 LocalIsolatedWorkerProvider):
+      // `available` only gates execute() on opt-in + `--version` exit 0, and probeCapabilities()
+      // unconditionally sets `verifiedIsolation: true` without probing Linux namespaces.
+      const localOptInWithBwrap = new LocalIsolatedWorkerProvider({
+        env: { ORIV_COMPILER_LOCAL_ISOLATION_VERIFIED: '1' },
+      });
+      const withBwrapCaps = await localOptInWithBwrap.probeCapabilities();
+      assert.equal(withBwrapCaps.runtimeBinary, 'bwrap');
+      assert.equal(withBwrapCaps.available, true);
+      assert.equal(withBwrapCaps.verifiedIsolation, true);
+
+      // 4. Explicit proof that a `--version` stub does NOT establish verified Linux namespace isolation:
+      // even though probeCapabilities() reports verifiedIsolation: true from opt-in + `--version`,
+      // invoking `bwrap --unshare-all` against the same stub fails, proving probeCapabilities() never
+      // verified actual Linux namespace isolation (NOT VERIFIED).
+      await assert.rejects(
+        () =>
+          execFileAsync('bwrap', ['--unshare-all', '--ro-bind', '/', '/', 'true'], {
+            timeout: 2_500,
+          }),
+        (err: unknown) =>
+          typeof err === 'object' &&
+          err !== null &&
+          'code' in err &&
+          (err as { code?: unknown }).code === 1 &&
+          'stderr' in err &&
+          /Permission denied/i.test(String((err as { stderr?: unknown }).stderr ?? ''))
+      );
+    });
+  } finally {
+    await fs.rm(emptyBinDir, { recursive: true, force: true });
+    await fs.rm(stubBinDir, { recursive: true, force: true });
+  }
 
   // ContainerCompilerIsolationProvider fails closed when Docker daemon/image is unavailable
   const containerProvider = new ContainerCompilerIsolationProvider({
